@@ -253,6 +253,25 @@ class MarkgateConfig(BaseModel):
             )
         return self
 
+    @model_validator(mode="after")
+    def _validate_shared_remote_id_has_tab_id(self) -> "MarkgateConfig":
+        """A Doc shared by several mappings needs a tab_id on each, else a
+        tab-less mapping silently writes to the first tab (#192)."""
+        by_doc: dict[str, list[Mapping]] = {}
+        for m in self.mappings:
+            if m.backend == "google_docs" and m.remote_id:
+                by_doc.setdefault(m.remote_id, []).append(m)
+        for remote_id, group in by_doc.items():
+            missing = [m.local for m in group if m.tab_id is None]
+            if len(group) > 1 and missing:
+                raise ValueError(
+                    f"remote_id {remote_id!r} is shared by {len(group)} mappings, but "
+                    f"{', '.join(repr(f) for f in missing)} has no tab_id and would "
+                    "default to the first tab. Set 'tab_id' on every mapping that "
+                    "shares this Doc in docspan.yaml."
+                )
+        return self
+
 
 def load_config(path: Optional[str] = None) -> MarkgateConfig:
     """Load markgate.yaml (or docspan.yaml), falling back to env vars for credentials."""
