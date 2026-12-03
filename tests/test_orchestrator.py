@@ -1303,3 +1303,48 @@ class TestPreviewPull:
 
         assert preview.action == "would-first-sync"
         assert not (directory / "01-intro.md").exists()
+
+
+class TestFastForwardPreservesLocalStyle:
+    """Regression tests for #191: sync must not restyle markdown the remote did not change."""
+
+    LOCAL = (
+        "# Title\n\n"
+        "See [the guide][g] for more.\n\n"
+        "|a|b|\n|---|---|\n|1|2|\n\n"
+        "1. one\n2. two\n3. three\n\n"
+        "[g]: docs/guide.md\n"
+    )
+    ROUND_TRIPPED = (
+        "# Title\n\n"
+        "See [the guide](docs/guide.md) for more.\n\n"
+        "| a | b |\n| --- | --- |\n| 1 | 2 |\n\n"
+        "- one\n\n- two\n\n- three\n"
+    )
+
+    def _run(self, tmp_path, remote_content):  # type: ignore[no-untyped-def]
+        local = tmp_path / "doc.md"
+        local.write_text(self.LOCAL, encoding="utf-8")
+        state, state_path = _synced_state(tmp_path, str(local), self.LOCAL, remote_version="v1")
+        backend = FakeBackend(remote_version="v2", remote_content=remote_content)
+        outcome = orchestrate_pull(_mapping(str(local)), backend, state, str(tmp_path), state_path)
+        return local, state, outcome
+
+    def test_unchanged_remote_text_leaves_file_byte_identical(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        local, state, outcome = self._run(tmp_path, self.ROUND_TRIPPED)
+
+        assert local.read_bytes() == self.LOCAL.encode()
+        assert outcome.action == "up-to-date"
+        assert not local.with_name("doc.md.orig").exists()
+        assert state.get(str(local)).remote_version == "v2"  # type: ignore[union-attr]
+
+    def test_real_remote_edit_keeps_local_style(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        edited = self.ROUND_TRIPPED.replace("- two", "- TWO EDITED")
+        local, _, outcome = self._run(tmp_path, edited)
+
+        assert outcome.action == "fast-forward"
+        text = local.read_text(encoding="utf-8")
+        assert "[the guide][g]" in text and "[g]: docs/guide.md" in text
+        assert "|---|---|" in text
+        assert "1. one" in text and "3. three" in text
+        assert "- TWO EDITED" in text and "2. two" not in text
