@@ -330,7 +330,8 @@ def push(
     message). With --dry-run, prints what would be pushed without making
     any remote changes. On success, prints a green checkmark and the
     remote URL; on error, a red X and the error message, exiting with
-    code 1.
+    code 1. A push that wrote but returned a warning (yellow ⚠) exits 2,
+    so scripts can tell "wrote, with notes" from "failed or refused".
     """
     config, config_path, prefix, loaded_mtime = _resolve_with_mtime(config_path, prefix)
     # `mappings` (all of config.mappings) is passed to orchestrate_push()
@@ -352,6 +353,7 @@ def push(
     state = _load_state(state_path)
 
     had_error = False
+    had_warning = False
     # Count of HighRiskParagraph entries whose reasons include "style_upgrade"
     # across every mapping pushed this run — reported via STYLE_UPGRADE_COUNT
     # (Story 4.3). Purely a reporting aggregate: it is never consulted to
@@ -497,8 +499,10 @@ def push(
             console.print(f"   [dim]{escape(result.message)}[/dim]")
         if result.status == "ok" and not outcome.state_saved:
             console.print("   [yellow]Warning: could not save sync state[/yellow]")
-        if result.status in ("error", "blocked", "conflict", "warning"):
+        if result.status in ("error", "blocked", "conflict"):
             had_error = True
+        elif result.status == "warning":
+            had_warning = True
 
     # Emitted on every run (dry-run or real), always, even when 0 — see
     # docs/backends/google-docs.md. No color/glyphs: this line is meant to be
@@ -509,8 +513,7 @@ def push(
     if fail_on_comment_loss and style_upgrade_count > 0:
         had_error = True
 
-    if had_error:
-        raise typer.Exit(1)
+    _exit_for_push_results(had_error, had_warning)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -931,6 +934,7 @@ def sync(
     state = _load_state(state_path)
 
     had_error = False
+    had_warning = False
     cross_doc_cache: dict = {}
     creation_failed, loaded_mtime = _create_declared_mappings(
         [m for m in mappings_to_sync if m.direction != "pull"], config, config_path, loaded_mtime, False
@@ -969,11 +973,20 @@ def sync(
         console.print(f"[{style}]{icon}[/{style}]  {mapping.local} → {result.url or mapping.remote_id}")
         if result.message:
             console.print(f"   [dim]{escape(result.message)}[/dim]")
-        if result.status in ("error", "blocked", "conflict", "warning"):
+        if result.status in ("error", "blocked", "conflict"):
             had_error = True
+        elif result.status == "warning":
+            had_warning = True
 
+    _exit_for_push_results(had_error, had_warning)
+
+
+def _exit_for_push_results(had_error: bool, had_warning: bool) -> None:
+    """Exit 1 if any push failed or was blocked, 2 if all wrote but some warned, else return."""
     if had_error:
         raise typer.Exit(1)
+    if had_warning:
+        raise typer.Exit(2)
 
 
 def resolve_mapping_for_path(mappings: list[Mapping], file: str) -> Optional[Mapping]:
@@ -1269,6 +1282,7 @@ def map_dir(
     state_dir = get_state_dir(config_path, prefix)
     state = _load_state(state_path)
     had_error = bool(failed)
+    had_warning = False
     for mapping in new_mappings:
         if mapping.local in failed:
             continue
@@ -1281,10 +1295,11 @@ def map_dir(
         console.print(f"[{style}]{icon}[/{style}]  {mapping.local} → {result.url or mapping.remote_id}")
         if result.message:
             console.print(f"   [dim]{escape(result.message)}[/dim]")
-        if result.status in ("error", "blocked", "conflict", "warning"):
+        if result.status in ("error", "blocked", "conflict"):
             had_error = True
-    if had_error:
-        raise typer.Exit(1)
+        elif result.status == "warning":
+            had_warning = True
+    _exit_for_push_results(had_error, had_warning)
 
 
 # ─────────────────────────────────────────────────────────────────────────────
