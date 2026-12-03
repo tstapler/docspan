@@ -27,10 +27,12 @@ diagram image on the next push.
 
 from __future__ import annotations
 
+import dataclasses
 import re
 from typing import Dict, List, Optional, Tuple
 
 from docspan.backends.google_docs.docs_structure_parser import (
+    DocsImageNode,
     DocsParagraphNode,
     ParagraphStyle,
     TextSpan,
@@ -155,6 +157,56 @@ def extract_appendix_entries(nodes: List) -> Dict[str, str]:
         if sha256_hex:
             entries[sha256_hex] = "\n".join(lines)
     return entries
+
+
+# Same slack the diff allows when comparing a Docs-echoed image size (#193).
+_SIZE_TOLERANCE_PT = 0.5
+
+
+def align_unchanged_mermaid_images(
+    current_nodes: List, target_nodes: List, mermaid_entries: List[Tuple[str, str]]
+) -> List:
+    """Give unchanged mermaid images the alt text the Doc reports, so they diff as equal (#193).
+
+    insertInlineImage cannot set alt text, so a pushed image reads back with
+    `alt=""` while the local node carries `mermaid diagram <hash>`; the diff
+    then rebuilt every image on every push. The Doc's own appendix records the
+    sha256 of each rendered diagram, so an image is unchanged when the same
+    ordinal slot holds the same sha256 and size. Plain images have no such
+    record and are left alone, as is any doc whose image count differs.
+    """
+    boundary = find_appendix_boundary(current_nodes)
+    body = current_nodes if boundary is None else current_nodes[:boundary]
+    current_images = [n for n in body if isinstance(n, DocsImageNode)]
+    target_images = [n for n in target_nodes if isinstance(n, DocsImageNode)]
+    doc_hashes = list(extract_appendix_entries(current_nodes[boundary:]) if boundary is not None else [])
+    if not doc_hashes or len(current_images) != len(target_images):
+        return target_nodes
+
+    target_hashes = iter(sha for sha, _ in mermaid_entries)
+    doc_hash_by_slot = iter(doc_hashes)
+    aligned: Dict[int, DocsImageNode] = {}
+    for current, target in zip(current_images, target_images):
+        if not target.mermaid_source:
+            continue
+        new_hash, old_hash = next(target_hashes, None), next(doc_hash_by_slot, None)
+        if (
+            new_hash is not None
+            and new_hash == old_hash
+            and not current.alt
+            and _same_size(current, target)
+        ):
+            aligned[id(target)] = dataclasses.replace(target, alt=current.alt)
+    return [aligned.get(id(n), n) for n in target_nodes]
+
+
+def _same_size(a: DocsImageNode, b: DocsImageNode) -> bool:
+    if None in (a.width_pt, a.height_pt, b.width_pt, b.height_pt):
+        return False
+    return (
+        abs(a.width_pt - b.width_pt) <= _SIZE_TOLERANCE_PT
+        and abs(a.height_pt - b.height_pt) <= _SIZE_TOLERANCE_PT
+    )
 
 
 _MARKDOWN_HEADING = re.compile(
