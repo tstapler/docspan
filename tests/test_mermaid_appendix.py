@@ -93,3 +93,55 @@ def test_strip_appendix_from_markdown_is_a_no_op_without_heading() -> None:
     markdown = "# Doc Title\n\nSome content.\n"
 
     assert strip_appendix_from_markdown(markdown) == markdown
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# #193: unchanged mermaid images must not diff as changes
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _doc_image(alt: str = "", w: float = 576.0, h: float = 300.0):
+    from docspan.backends.google_docs.docs_structure_parser import DocsImageNode
+
+    return DocsImageNode(src="https://lh3.googleusercontent.com/docs-images-rt/x", alt=alt, width_pt=w, height_pt=h, object_id="k")
+
+
+def _local_image(w: float = 576.0, h: float = 300.0):
+    from docspan.backends.google_docs.docs_structure_parser import DocsImageNode
+
+    return DocsImageNode(
+        src="https://drive.google.com/uc?id=upload", alt="mermaid diagram abc",
+        width_pt=w, height_pt=h, mermaid_source="graph TD; A-->B",
+    )
+
+
+def _diff(current_hash: str, target_hash: str, target_image):
+    from docspan.backends.google_docs.docs_request_builder import DocsRequestBuilder
+    from docspan.backends.google_docs.mermaid_appendix import (
+        align_unchanged_mermaid_images,
+        build_appendix_nodes,
+    )
+
+    current = [_doc_image(), *build_appendix_nodes([(current_hash, "graph TD; A-->B")])]
+    entries = [(target_hash, "graph TD; A-->B")]
+    target = align_unchanged_mermaid_images(current, [target_image], entries)
+    target = [*target, *build_appendix_nodes(entries)]
+    return DocsRequestBuilder().diff_summary(current, target)
+
+
+def test_unchanged_mermaid_image_is_not_reported_as_change() -> None:
+    entries, unchanged = _diff("a" * 64, "a" * 64, _local_image())
+
+    assert entries == []
+    assert unchanged == 1 + 3 + 1 + 1  # image + appendix heading/entry heading/fences/source
+
+
+def test_changed_mermaid_render_is_still_reported() -> None:
+    entries, _ = _diff("a" * 64, "b" * 64, _local_image())
+
+    assert any(e.style == "IMAGE" for e in entries)
+
+
+def test_mermaid_image_with_different_size_is_still_reported() -> None:
+    entries, _ = _diff("a" * 64, "a" * 64, _local_image(h=420.0))
+
+    assert any(e.style == "IMAGE" for e in entries)

@@ -326,6 +326,9 @@ class GoogleDocsBackend(Backend):
             # any other line — closing the gap this comment used to describe (a blank
             # code line existing only in markdown and never being written).
             target_nodes, target_residue = project(target_nodes)
+            target_nodes = mermaid_appendix.align_unchanged_mermaid_images(
+                current_nodes, target_nodes, mermaid_entries
+            )
 
             # Doc-only recovery aid (Part D): rebuilt fresh every push from the
             # current mermaid images, never read back from a previous push --
