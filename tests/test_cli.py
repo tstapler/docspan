@@ -359,7 +359,7 @@ class TestPush:
         assert len(backend.push_calls) == 1
         assert backend.push_calls[0]["force"] is False
 
-    def test_push_reports_warning_status_with_yellow_icon_and_nonzero_exit(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    def test_push_reports_warning_status_with_yellow_icon_and_exit_2(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         local = tmp_path / "doc.md"
         local.write_text("content\n", encoding="utf-8")
         cfg = _cfg_file(tmp_path)
@@ -377,10 +377,28 @@ class TestPush:
              patch("docspan.cli.main.orchestrate_push", return_value=outcome):
             result = runner.invoke(app, ["push", "--config", cfg])
         # CommentCountBackstop's finding must never render/exit like a clean
-        # "ok" (green ✓, exit 0) — it gets its own yellow ⚠ and nonzero exit.
-        assert result.exit_code == 1
+        # "ok" (green ✓, exit 0). It gets its own yellow ⚠ and exit 2, distinct
+        # from the exit 1 of a failed or blocked push (#184).
+        assert result.exit_code == 2
         assert "⚠" in result.output
         assert "✓" not in result.output
+
+    def test_push_exit_code_is_1_when_any_push_fails_even_with_warnings(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        local = tmp_path / "doc.md"
+        local.write_text("content\n", encoding="utf-8")
+        cfg = _cfg_file(tmp_path)
+        outcomes = iter([
+            PushOutcome(local_path=str(local), state_saved=True,
+                        result=PushResult(status="warning", doc_id="d", message="⚠ note")),
+            PushOutcome(local_path=str(local), state_saved=False,
+                        result=PushResult(status="blocked", doc_id="d", message="refused")),
+        ])
+        config = _config(_mapping(local=str(local)), _mapping(local=str(local)))
+        with patch("docspan.cli.main.load_config", return_value=config), \
+             patch("docspan.cli.main._get_backend", return_value=FakeBackend()), \
+             patch("docspan.cli.main.orchestrate_push", side_effect=lambda *a, **k: next(outcomes)):
+            result = runner.invoke(app, ["push", "--config", cfg])
+        assert result.exit_code == 1
 
     # ─────────────────────────────────────────────────────────────────
     # STYLE_UPGRADE_COUNT / --fail-on-comment-loss (Epic 4, Story 4.3)
