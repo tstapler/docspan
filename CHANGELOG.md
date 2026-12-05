@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0](https://github.com/tstapler/docspan/compare/docspan-v0.9.0...docspan-v0.10.0) (2026-12-05)
+
+
+### Features
+
+* **revisions:** Google Doc revision history, push guard, MCP tools ([#188](https://github.com/tstapler/docspan/issues/188)) ([6d1bb6f](https://github.com/tstapler/docspan/commit/6d1bb6ff1762638830ac1b8d098894aea6b34e96))
+
+
+### Bug Fixes
+
+* **cli:** exit 2 when push wrote with a warning, 1 only on failure ([#184](https://github.com/tstapler/docspan/issues/184)) ([#197](https://github.com/tstapler/docspan/issues/197)) ([b6df69d](https://github.com/tstapler/docspan/commit/b6df69d596ae6a8f7c54f9e165026fe016bab7bf))
+* **push:** don't report unchanged mermaid images as changes ([#193](https://github.com/tstapler/docspan/issues/193)) ([#196](https://github.com/tstapler/docspan/issues/196)) ([89a7812](https://github.com/tstapler/docspan/commit/89a7812ba859b796a5229b801a1b4840713193a7))
+
 ## [0.9.0](https://github.com/tstapler/docspan/compare/docspan-v0.8.7...docspan-v0.9.0) (2026-11-02)
 
 
