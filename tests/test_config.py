@@ -485,3 +485,28 @@ def test_tab_in_target_on_non_google_docs_backend_rejected() -> None:
         MarkgateConfig(mappings=[
             Mapping(local="a.md", backend="confluence"), _gd("b.md", tab_in="a.md"),
         ])
+
+
+def _gdoc(local: str, tab_id: "str | None" = None, remote_id: str = "doc1") -> Mapping:
+    return Mapping(local=local, backend="google_docs", remote_id=remote_id, tab_id=tab_id)
+
+
+def test_shared_remote_id_without_tab_id_is_rejected() -> None:
+    """#192: a tab-less mapping on a shared Doc would silently target the first tab."""
+    with pytest.raises(ValueError, match=r"docspan\.yaml") as exc:
+        MarkgateConfig(mappings=[_gdoc("a.md"), _gdoc("b.md", tab_id="t.2")])
+    assert "'a.md'" in str(exc.value)
+    assert "markgate.yaml" not in str(exc.value)
+
+
+def test_shared_remote_id_with_tab_ids_is_accepted() -> None:
+    MarkgateConfig(mappings=[_gdoc("a.md", "t.1"), _gdoc("b.md", "t.2")])
+
+
+def test_unshared_or_uncreated_mappings_without_tab_id_are_accepted() -> None:
+    MarkgateConfig(mappings=[
+        _gdoc("a.md"),
+        _gdoc("b.md", remote_id="doc2"),
+        Mapping(local="c.md", backend="google_docs"),
+        Mapping(local="d.md", backend="google_docs"),
+    ])

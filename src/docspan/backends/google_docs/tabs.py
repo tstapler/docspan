@@ -161,7 +161,7 @@ def resolve_document_tab(
             )
             warning = (
                 f"Document has {len(flat)} tabs ({titles}) but no tab_id is configured — "
-                "defaulting to the first tab. Set 'tab_id' in markgate.yaml to target a "
+                "defaulting to the first tab. Set 'tab_id' in docspan.yaml to target a "
                 "specific tab; otherwise this will keep silently operating on whichever "
                 "tab happens to be first."
             )
