@@ -9,12 +9,18 @@ The key is deliberately narrow: a mismatch falls back to the remote text, so
 the worst case is a restyled line, never a dropped remote edit. Code fences
 are compared verbatim, and ordered-list numbers stay in the remote key.
 Line-granular: a changed line is replaced as a whole.
+
+As a backstop, the merged result is kept only if it renders to the same HTML
+as the remote text (ordered vs bullet lists and tight vs loose items aside);
+otherwise the remote text wins, so a heuristic gap can never hide an edit.
 """
 from __future__ import annotations
 
 import difflib
 import re
 from dataclasses import dataclass, field
+
+import mistune
 
 _FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 _REF_DEF = re.compile(
@@ -46,7 +52,10 @@ def _lines(text: str) -> list[str]:
 
 def _fence_closes(line: str, opener: str) -> bool:
     m = _FENCE.match(line)
-    return bool(m) and m.group(1)[0] == opener[0] and len(m.group(1)) >= len(opener) and not line.strip()[len(m.group(1)):].strip()
+    if not m:
+        return False
+    fence = m.group(1)
+    return fence[0] == opener[0] and len(fence) >= len(opener) and not line.strip()[len(fence):].strip()
 
 
 def _definitions(lines: list[str]) -> dict[str, str]:
@@ -161,12 +170,35 @@ def _adopt_local_marker(theirs: _Unit, local: _Unit) -> str:
     return theirs.line
 
 
+_markdown = mistune.create_markdown(escape=False, plugins=["table", "strikethrough"])
+
+
+def _rendered(text: str) -> str:
+    """HTML of ``text`` with the differences a remote round-trip introduces removed."""
+    html = str(_markdown(text))
+    html = re.sub(r"<(/?)ol\b([^>]*)>", r"<\1ul\2>", html)  # keeps start="N"
+    html = re.sub(r"<li>\s*<p>(.*?)</p>\s*</li>", r"<li>\1</li>", html, flags=re.DOTALL)
+    return re.sub(r">\s+<", "><", html).strip()
+
+
+def same_rendering(a: str, b: str) -> bool:
+    try:
+        return _rendered(a) == _rendered(b)
+    except Exception:  # noqa: BLE001 - an unrenderable file must fall back to the remote text
+        return False
+
+
 def preserve_local_style(local: str, theirs: str) -> str:
     """Return ``theirs``' content, keeping ``local``'s lines where the text is unchanged.
 
-    Returns ``local`` unchanged when every line matches. Callers must not pass
-    CRLF text: the result is LF-only.
+    Returns ``local`` unchanged when it renders the same as ``theirs``. Callers
+    must not pass CRLF text: the result is LF-only.
     """
+    candidate = _merge_keeping_local_lines(local, theirs)
+    return candidate if same_rendering(candidate, theirs) else theirs
+
+
+def _merge_keeping_local_lines(local: str, theirs: str) -> str:
     defs = _definitions(_lines(local))
     local_units = _parse(local, defs, is_local=True)
     their_units = _parse(theirs, {}, is_local=False)
