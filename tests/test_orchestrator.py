@@ -1347,4 +1347,73 @@ class TestFastForwardPreservesLocalStyle:
         assert "[the guide][g]" in text and "[g]: docs/guide.md" in text
         assert "|---|---|" in text
         assert "1. one" in text and "3. three" in text
-        assert "- TWO EDITED" in text and "2. two" not in text
+        assert "1. one\n2. TWO EDITED\n3. three" in text
+
+
+class TestPreserveLocalStyleNeverDropsRemoteEdits:
+    """A style-insensitive key must not hide a real remote edit (review of #194)."""
+
+    @staticmethod
+    def _pull(tmp_path, local_text, remote_text, status="ok"):  # type: ignore[no-untyped-def]
+        local = tmp_path / "doc.md"
+        local.write_text(local_text, encoding="utf-8")
+        state, state_path = _synced_state(tmp_path, str(local), local_text, remote_version="v1")
+        backend = FakeBackend(remote_version="v2", remote_content=remote_text, pull_status=status)
+        outcome = orchestrate_pull(_mapping(str(local)), backend, state, str(tmp_path), state_path)
+        return local.read_text(encoding="utf-8"), outcome
+
+    @pytest.mark.parametrize(
+        ("local_text", "remote_text"),
+        [
+            ("Intro\n\n2023. Revenue grew.\n", "Intro\n\n2024. Revenue grew.\n"),
+            ("```diff\n- old line\n```\n", "```diff\n+ old line\n```\n"),
+            ("```python\ndef f():\n    return 1\n```\n", "```python\ndef f():\n        return 1\n```\n"),
+            ("```\na\nb\n```\n", "```\na\n\nb\n```\n"),
+            ("```\n1. step\n```\n", "```\n- step\n```\n"),
+            ("- a\n- b\n", "- a\n  - b\n"),
+            ("line one\nline two\n", "line one\n\nline two\n"),
+            ("a\nb\n", "a  \nb\n"),
+            ("Para.\n", "Para.\n\n[Note]: please review the budget.\n"),
+            ("|a|b|\n|---|---|\n|1|2|\n", "| a | b | c |\n| --- | --- | --- |\n| 1 | 2 | 3 |\n"),
+            ("| a | b |\n|---|---|\n", "| a | b |\n| :-- | --: |\n"),
+        ],
+    )
+    def test_remote_edit_is_not_dropped(self, tmp_path, local_text, remote_text) -> None:  # type: ignore[no-untyped-def]
+        text, outcome = self._pull(tmp_path, local_text, remote_text)
+
+        assert text == remote_text
+        assert outcome.action == "fast-forward"
+
+    def test_definition_shaped_line_in_code_fence_stays_in_place(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        local_text = "Intro.\n\n```markdown\nSee [docs][1].\n\n[1]: https://example.com\n```\n\nEnd.\n"
+        text, _ = self._pull(tmp_path, local_text, local_text.replace("End.", "End edited."))
+
+        assert text == local_text.replace("End.", "End edited.")
+
+    def test_shortcut_reference_and_titled_definition_leave_file_untouched(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        local_text = 'See [guide] and [g][t].\n\n[guide]: https://x.y\n[t]: https://z.y "Title"\n'
+        remote_text = 'See [guide](https://x.y) and [g](https://z.y "Title").\n'
+        text, outcome = self._pull(tmp_path, local_text, remote_text)
+
+        assert text == local_text
+        assert outcome.action == "up-to-date"
+
+    def test_backend_warning_is_not_swallowed_when_text_is_unchanged(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        local_text = "See [a][1].\n\n[1]: https://x.y\n"
+        text, outcome = self._pull(tmp_path, local_text, "See [a](https://x.y).\n", status="warning")
+
+        assert text == local_text
+        assert outcome.action == "fast-forward"
+        assert outcome.result.status == "warning"
+
+    def test_crlf_file_takes_remote_text(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        local = tmp_path / "doc.md"
+        local.write_bytes(b"one\r\ntwo\r\n")
+        # orchestrate_pull hashes the text-mode (LF-normalized) read.
+        state, state_path = _synced_state(tmp_path, str(local), "one\ntwo\n", remote_version="v1")
+        backend = FakeBackend(remote_version="v2", remote_content="one\ntwo changed\n")
+
+        outcome = orchestrate_pull(_mapping(str(local)), backend, state, str(tmp_path), state_path)
+
+        assert outcome.action == "fast-forward"
+        assert local.read_bytes() == b"one\ntwo changed\n"

@@ -870,7 +870,7 @@ def _fast_forward_pull(
     pre_pull_content: Optional[str] = None
     orig_existed = os.path.exists(mapping.local + ORIG_SUFFIX)
     if os.path.exists(mapping.local):
-        with open(mapping.local, encoding="utf-8") as fh:
+        with open(mapping.local, encoding="utf-8", newline="") as fh:
             pre_pull_content = fh.read()
         _write_orig_backup(mapping.local + ORIG_SUFFIX, pre_pull_content)
     result = backend.pull(
@@ -879,18 +879,19 @@ def _fast_forward_pull(
     )
     outcome = PullOutcome(local_path=mapping.local, action="fast-forward", result=result)
     if result.status in ("ok", "warning") and os.path.exists(mapping.local):
-        with open(mapping.local, encoding="utf-8") as fh:
+        with open(mapping.local, encoding="utf-8", newline="") as fh:
             new_content = fh.read()
-        if pre_pull_content is not None:
-            # The remote round-trip restyles markdown (#191): keep the local
-            # style wherever the text is unchanged, and skip the backup and
-            # rewrite entirely when nothing but style differs.
+        # The remote round-trip restyles markdown (#191): keep the local style
+        # wherever the text is unchanged. CRLF files are left to the remote
+        # text, since the style-preserving diff is LF-only.
+        if pre_pull_content is not None and "\r" not in pre_pull_content:
             kept = preserve_local_style(pre_pull_content, new_content)
             if kept != new_content:
-                with open(mapping.local, "w", encoding="utf-8") as fh:
+                with open(mapping.local, "w", encoding="utf-8", newline="") as fh:
                     fh.write(kept)
                 new_content = kept
-            if kept == pre_pull_content:
+            # A warning must still reach the CLI, which only prints it for a fast-forward.
+            if kept == pre_pull_content and result.status == "ok":
                 outcome.action = "up-to-date"
                 if not orig_existed:
                     with contextlib.suppress(FileNotFoundError):
