@@ -27,6 +27,11 @@ REAL_EDITS = [
     ("* * *\n", "- * *\n"),
     ("Intro\n\n2023. Revenue grew.\n", "Intro\n\n2024. Revenue grew.\n"),
     ("a\nb\n", "a  \nb\n"),
+    ("<pre>\n<b>a</b>\n\n<b>b</b>\n</pre>\n", "<pre>\n<b>a</b>\n<b>b</b>\n</pre>\n"),
+    ("~~~\n", "~~~\n\n"),
+    ("<pre>\n<div>\n\n<b>x</b>\n</pre>\n", "<pre>\n<div>\n<b>x</b>\n</pre>\n"),
+    ("<pre>\n\n\n<b>a</b>\n</pre>\n", "<pre>\n<b>a</b>\n</pre>\n"),
+    ("- <pre>\n  <b>x</b>\n  </pre>\n", "- <pre>\n\n  <b>x</b>\n  </pre>\n"),
 ]
 
 
@@ -37,8 +42,19 @@ def test_style_only_difference_keeps_local_text(local: str, remote: str) -> None
 
 @pytest.mark.parametrize(("local", "remote"), REAL_EDITS)
 def test_real_edit_never_hidden(local: str, remote: str) -> None:
-    assert preserve_local_style(local, remote) == remote or same_rendering(
-        preserve_local_style(local, remote), remote
-    )
+    """The render gate, not the line heuristics, is what protects these; see the module docstring."""
     assert not same_rendering(local, remote), "fixture must be a rendering difference"
-    assert preserve_local_style(local, remote) != local
+    result = preserve_local_style(local, remote)
+    assert result != local
+    assert same_rendering(result, remote)
+
+
+def test_unrenderable_text_falls_back_to_remote(monkeypatch: pytest.MonkeyPatch) -> None:
+    from docspan.core import style_preserve
+
+    def boom(_: str) -> str:
+        raise RuntimeError("renderer failed")
+
+    monkeypatch.setattr(style_preserve, "_markdown", boom)
+
+    assert preserve_local_style("See [g][1].\n\n[1]: x\n", "See [g](x).\n") == "See [g](x).\n"
