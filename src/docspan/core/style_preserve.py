@@ -5,14 +5,12 @@ cells get padded, lists gain blank lines, numbered lists become bullets.
 ``preserve_local_style`` diffs on a per-line key that erases only those
 transforms and keeps the local line wherever the keys match.
 
-The key is deliberately narrow: a mismatch falls back to the remote text, so
-the worst case is a restyled line, never a dropped remote edit. Code fences
-are compared verbatim, and ordered-list numbers stay in the remote key.
-Line-granular: a changed line is replaced as a whole.
-
-As a backstop, the merged result is kept only if it renders to the same HTML
-as the remote text (ordered vs bullet lists and tight vs loose items aside);
-otherwise the remote text wins, so a heuristic gap can never hide an edit.
+The key is deliberately narrow, but it is a heuristic and can miss an edit
+(joined paragraphs, definition edge cases). The protection that matters is the
+render gate: the merged result is kept only if it renders to the same HTML as
+the remote text (ordered vs bullet lists and tight vs loose items aside, and
+raw ``<pre>``/``<textarea>``/``<script>``/``<style>`` bodies compared verbatim);
+otherwise the remote text wins. Line-granular: a changed line is replaced as a whole.
 """
 from __future__ import annotations
 
@@ -37,6 +35,7 @@ _NEWLINE = "\n"
 _BLOCK_TAG_GAP = re.compile(
     r"(</?(?:p|ul|ol|li|h[1-6]|table|thead|tbody|tr|th|td|blockquote|pre|hr|div)\b[^>]*>)\s+(?=<)"
 )
+_RAW_TEXT_BLOCK = re.compile(r"<(pre|textarea|script|style)\b.*?</\1>", re.DOTALL | re.IGNORECASE)
 _PARAGRAPH_BREAK = "\u00b6"
 
 
@@ -177,12 +176,13 @@ def _adopt_local_marker(theirs: _Unit, local: _Unit) -> str:
 _markdown = mistune.create_markdown(escape=False, plugins=["table", "strikethrough"])
 
 
-def _rendered(text: str) -> str:
-    """HTML of ``text`` with the differences a remote round-trip introduces removed."""
+def _rendered(text: str) -> tuple[str, list[str]]:
+    """HTML of ``text`` with round-trip differences removed, plus its raw-text blocks verbatim."""
     html = str(_markdown(text))
+    raw_blocks = [m.group(0) for m in _RAW_TEXT_BLOCK.finditer(html)]
     html = re.sub(r"<(/?)ol\b([^>]*)>", r"<\1ul\2>", html)  # keeps start="N"
     html = re.sub(r"<li>\s*<p>(.*?)</p>\s*</li>", r"<li>\1</li>", html, flags=re.DOTALL)
-    return _BLOCK_TAG_GAP.sub(r"\1", html).strip()
+    return _BLOCK_TAG_GAP.sub(r"\1", html).strip(), raw_blocks
 
 
 def same_rendering(a: str, b: str) -> bool:
