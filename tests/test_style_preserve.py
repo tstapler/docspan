@@ -27,6 +27,8 @@ REAL_EDITS = [
     ("* * *\n", "- * *\n"),
     ("Intro\n\n2023. Revenue grew.\n", "Intro\n\n2024. Revenue grew.\n"),
     ("a\nb\n", "a  \nb\n"),
+    ("<pre>\n<b>a</b>\n\n<b>b</b>\n</pre>\n", "<pre>\n<b>a</b>\n<b>b</b>\n</pre>\n"),
+    ("~~~\n", "~~~\n\n"),
 ]
 
 

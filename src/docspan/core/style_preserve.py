@@ -33,6 +33,10 @@ _BULLET = re.compile(r"^(\s*)[-*+]\s+(.*)$")
 _ORDERED = re.compile(r"^(\s*)(\d+)[.)]\s+(.*)$")
 _SEP_CELL = re.compile(r"^:?-+:?$")
 _NEWLINE = "\n"
+# Whitespace after a block tag is layout; between inline tags (e.g. in a raw <pre>) it is content.
+_BLOCK_TAG_GAP = re.compile(
+    r"(</?(?:p|ul|ol|li|h[1-6]|table|thead|tbody|tr|th|td|blockquote|pre|hr|div)\b[^>]*>)\s+(?=<)"
+)
 _PARAGRAPH_BREAK = "\u00b6"
 
 
@@ -178,7 +182,7 @@ def _rendered(text: str) -> str:
     html = str(_markdown(text))
     html = re.sub(r"<(/?)ol\b([^>]*)>", r"<\1ul\2>", html)  # keeps start="N"
     html = re.sub(r"<li>\s*<p>(.*?)</p>\s*</li>", r"<li>\1</li>", html, flags=re.DOTALL)
-    return re.sub(r">\s+<", "><", html).strip()
+    return _BLOCK_TAG_GAP.sub(r"\1", html).strip()
 
 
 def same_rendering(a: str, b: str) -> bool:
