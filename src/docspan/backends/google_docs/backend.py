@@ -580,7 +580,11 @@ class GoogleDocsBackend(Backend):
             # it from converging.
             style_requests = self._document_style_requests(plan.whole_doc, pageless)
 
-            if plan.requests and plan.high_risk and not force:
+            # A "style_upgrade"-only paragraph has no comment on it to lose
+            # (a comment adds the separate "comment" reason), so it is reported
+            # via STYLE_UPGRADE_COUNT but never blocks on its own (#183).
+            blocking = [hr for hr in plan.high_risk if set(hr.reasons) - {"style_upgrade"}]
+            if plan.requests and blocking and not force:
                 # A blocked push is not going to be auto-retried, so cleanup
                 # is unconditional and best-effort here, same as the
                 # skipped/success paths below -- not "retryable" reporting.
