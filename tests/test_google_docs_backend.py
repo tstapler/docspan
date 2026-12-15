@@ -1739,6 +1739,56 @@ def _doc_with_structural_appendix(sha256_hex: str, diagram: str) -> dict:
     return {"revisionId": "rev-appendix", "body": {"content": content}}
 
 
+
+def _tab_doc_with_sourceless_image() -> dict:
+    """One tab holding an image whose inline object has no contentUri."""
+    return {
+        "revisionId": "rev-img",
+        "tabs": [
+            {
+                "tabProperties": {"tabId": "t.0", "title": "T"},
+                "documentTab": {
+                    "body": {
+                        "content": [
+                            {
+                                "startIndex": 1,
+                                "endIndex": 3,
+                                "paragraph": {
+                                    "paragraphStyle": {"namedStyleType": "NORMAL_TEXT"},
+                                    "elements": [
+                                        {"inlineObjectElement": {"inlineObjectId": "kix.a"}},
+                                        {"textRun": {"content": "\n"}},
+                                    ],
+                                },
+                            }
+                        ]
+                    },
+                    "inlineObjects": {
+                        "kix.a": {"inlineObjectProperties": {"embeddedObject": {}}}
+                    },
+                },
+            }
+        ],
+    }
+
+
+class TestStructuralPullWarnsOnSourcelessImages:
+    def test_tab_scoped_pull_warns_when_an_image_has_no_source(
+        self, tmp_path, make_backend: Callable[[], tuple[GoogleDocsBackend, MagicMock]]
+    ) -> None:  # type: ignore[no-untyped-def]
+        """#155: `![]()` can overwrite a mermaid fence through the merge, and
+        a log line alone let `docspan pull` report success."""
+        backend, fake_client = make_backend()
+        fake_client.get_document.return_value = _tab_doc_with_sourceless_image()
+
+        local = tmp_path / "doc.md"
+        result = backend.pull("doc-1", str(local), tab_id="t.0")
+
+        assert "![]()" in local.read_text(encoding="utf-8")
+        assert result.status == "warning"
+        assert "1 image(s) with no source" in (result.message or "")
+
+
 class TestPullStripsAppendixAndSurfacesDataUriWarnings:
     def test_default_pull_path_strips_appendix_heading_from_written_markdown(
         self, tmp_path, make_backend: Callable[[], tuple[GoogleDocsBackend, MagicMock]]

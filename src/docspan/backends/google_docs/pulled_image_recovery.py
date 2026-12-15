@@ -57,6 +57,8 @@ class ImageRecoveryResult:
     markdown: str
     mermaid_restored: int
     base64_deflated: int
+    # Images written as `![]()`: no URL and no bytes, so no tier can ever restore them.
+    sourceless: int = 0
 
 
 def recover_pulled_images(
@@ -214,7 +216,12 @@ def recover_structural_mermaid_images(
                 len(matches),
                 len(image_nodes),
             )
-        return ImageRecoveryResult(markdown=markdown_content, mermaid_restored=0, base64_deflated=0)
+        return ImageRecoveryResult(
+            markdown=markdown_content,
+            mermaid_restored=0,
+            base64_deflated=0,
+            sourceless=sum(1 for node in image_nodes if not node.src),
+        )
 
     unique_urls = list({node.src for node in image_nodes if node.src})
     fetched_by_url: Dict[str, Optional[bytes]] = {}
@@ -225,6 +232,7 @@ def recover_structural_mermaid_images(
 
     mermaid_restored = 0
     unmatched = 0
+    sourceless = 0
     pieces: List[str] = []
     cursor = 0
     for match, node in zip(matches, image_nodes):
@@ -248,6 +256,8 @@ def recover_structural_mermaid_images(
                 node.object_id or "<unknown>",
                 "" if png_bytes is not None else " (image bytes unavailable)",
             )
+            if not node.src:
+                sourceless += 1
             pieces.append(f"![{alt}]({node.src})")
         cursor = match.end()
     pieces.append(markdown_content[cursor:])
@@ -263,4 +273,5 @@ def recover_structural_mermaid_images(
         markdown="".join(pieces),
         mermaid_restored=mermaid_restored,
         base64_deflated=0,
+        sourceless=sourceless,
     )

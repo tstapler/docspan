@@ -1499,6 +1499,7 @@ class GoogleDocsBackend(Backend):
                 # so mermaid-fence recovery needs its own fetch-then-hash path.
                 # See recover_structural_mermaid_images's docstring.
                 image_nodes = [n for n in nodes if isinstance(n, DocsImageNode)]
+                sourceless_note: Optional[str] = None
                 if image_nodes:
                     image_recovery = recover_structural_mermaid_images(
                         markdown_content,
@@ -1510,6 +1511,13 @@ class GoogleDocsBackend(Backend):
                         appendix_entries=appendix_entries or None,
                     )
                     markdown_content = image_recovery.markdown
+                    if image_recovery.sourceless:
+                        sourceless_note = (
+                            f"⚠ pulled {image_recovery.sourceless} image(s) with no source as "
+                            "`![]()` -- the Doc gave no contentUri, so a mermaid diagram there "
+                            "cannot be restored from the sidecar or appendix, and pushing this "
+                            "file would blank it in the Doc"
+                        )
 
                 # NOT calling _recover_checkbox_state here, deliberately.
                 # Investigated and reverted: even gated to single-tab docs
@@ -1556,6 +1564,7 @@ class GoogleDocsBackend(Backend):
                         f"⚠ {residue_note}" if residue_note else None,
                         self._render_unreadable_links(parser.unreadable_links),
                         data_uri_note,
+                        sourceless_note,
                         *(f"⚠ {w}" for w in reverse_warnings),
                     )
                     if message

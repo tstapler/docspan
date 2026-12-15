@@ -358,3 +358,28 @@ def test_structural_recovery_warns_on_image_count_mismatch(tmp_path, caplog) -> 
 
     assert result.markdown == markdown
     assert "found 1 markdown images for 2 Doc images" in caplog.text
+
+
+def test_structural_recovery_counts_images_left_with_no_source(tmp_path, monkeypatch) -> None:
+    """#155: an empty-src image has no bytes to hash, so no tier can restore it."""
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    markdown = "![]()\n\n![](https://docs.google.com/u2)\n\n![]()\n"
+    image_nodes = [
+        DocsImageNode(src="", alt=""),
+        DocsImageNode(src="https://docs.google.com/u2", alt=""),
+        DocsImageNode(src="", alt=""),
+    ]
+
+    result = recover_structural_mermaid_images(markdown, image_nodes, fetch=lambda url: None)
+
+    assert result.sourceless == 2
+
+
+def test_structural_recovery_counts_sourceless_images_even_on_count_mismatch(tmp_path) -> None:
+    markdown = "![]()\n"
+    image_nodes = [DocsImageNode(src="", alt=""), DocsImageNode(src="", alt="")]
+
+    result = recover_structural_mermaid_images(markdown, image_nodes, fetch=lambda url: None)
+
+    assert result.markdown == markdown
+    assert result.sourceless == 2
