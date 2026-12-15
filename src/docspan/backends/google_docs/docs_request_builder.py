@@ -1442,7 +1442,10 @@ class DocsRequestBuilder:
                 # it as unchanged would make --dry-run claim nothing happens
                 # while push emits updateParagraphStyle.
                 for ci, ti in zip(range(i1, i2), range(j1, j2)):
-                    if self._restyles(current[ci], target[ti]):
+                    # Pass 2 writes inline styling on restyled paragraphs too,
+                    # so span changes are reported alongside a restyle.
+                    sc = self._span_changes(current[ci], target[ti], resolver, local_path)
+                    if sc or self._restyles(current[ci], target[ti]):
                         entries.append(
                             DiffEntry(
                                 kind="change",
@@ -1453,26 +1456,11 @@ class DocsRequestBuilder:
                                     current[ci]
                                 ),
                                 edit_group=edit_group,
+                                span_changes=sc,
                             )
                         )
                     else:
-                        sc = self._span_changes(current[ci], target[ti], resolver, local_path)
-                        if sc:
-                            entries.append(
-                                DiffEntry(
-                                    kind="change",
-                                    current_text=_node_text(current[ci]),
-                                    target_text=_node_text(target[ti]),
-                                    style=_node_style(target[ti]),
-                                    current_is_native_checkbox=_node_is_native_checkbox(
-                                        current[ci]
-                                    ),
-                                    edit_group=edit_group,
-                                    span_changes=sc,
-                                )
-                            )
-                        else:
-                            unchanged_count += 1
+                        unchanged_count += 1
 
             elif tag == "delete":
                 for node in current[i1:i2]:
