@@ -421,6 +421,9 @@ class DocsTableNode:
     rows: List[List[TableCell]] = field(default_factory=list)
     start_index: int = 0
     end_index: int = 0
+    # The paragraph right before this table is a bare "\n" that project() drops,
+    # so the request builder never sees the newline anchoring the table.
+    anchored_by_empty_paragraph: bool = field(default=False, compare=False)
 
     def __post_init__(self) -> None:
         """Accept plain strings for cells and normalise them to `TableCell`.
@@ -553,7 +556,16 @@ class DocsStructureParser:
                 )
                 nodes.append(node)
             elif "table" in element:
-                nodes.append(self._parse_table(element))
+                table_node = self._parse_table(element)
+                previous = nodes[-1] if nodes else None
+                table_node.anchored_by_empty_paragraph = (
+                    isinstance(previous, DocsParagraphNode)
+                    and previous.text == ""
+                    and not previous.is_blockquote
+                    and previous.end_index - previous.start_index == 1
+                    and previous.end_index == table_node.start_index
+                )
+                nodes.append(table_node)
             # sectionBreak, tableOfContents are silently skipped as nodes — a
             # preceding paragraph still records them via
             # precedes_structural_element so the delete path can see them.

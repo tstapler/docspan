@@ -1186,6 +1186,61 @@ def test_a_table_is_never_projected_out() -> None:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Rewriting a table must not leave a stray blank paragraph or empty bullet (#190)
+# ─────────────────────────────────────────────────────────────────────────────
+
+_TABLE_THEN_PARAGRAPH = [
+    Para(""), Table([["Shape", "Example"], ["A", "one"]]),
+    Para("Old paragraph."), Para("A closing paragraph."), Para(""),
+]
+_THREE_COLUMN_TABLE = "| Shape | Example | Scope |\n|---|---|---|\n| A | one | Now |\n\n"
+_BULLETS = "- **A** is the first thing.\n- **B** is the second thing.\n\n"
+
+
+def _projected_push(model: DocModel, markdown: str) -> Tuple[List[dict], DocModel]:
+    current, _ = project(structure.parse(model.doc()))
+    target, _ = project(parser.parse(markdown))
+    requests = builder.build(current, target, model.end_index())
+    return requests, model.apply(requests)
+
+
+@pytest.mark.parametrize(
+    "middle",
+    [_BULLETS, "Old paragraph.\n\n"],
+    ids=["paragraph after table becomes bullets", "table changes alone"],
+)
+def test_rewriting_a_table_anchored_by_a_blank_paragraph_adds_no_blank(middle: str) -> None:
+    """The old blank anchor and insertTable's own newline must not both survive."""
+    requests, after = _projected_push(
+        DocModel(_TABLE_THEN_PARAGRAPH),
+        _THREE_COLUMN_TABLE + middle + "A closing paragraph.\n",
+    )
+
+    kinds = [u.text if isinstance(u, Para) else "TABLE" for u in after.units]
+    assert kinds[:2] == ["", "TABLE"], kinds
+    assert kinds.count("") == 2, f"expected only the leading anchor and terminal blank: {kinds}"
+
+
+def test_the_newline_insert_table_adds_does_not_inherit_a_bullet() -> None:
+    """insertTable lands at the front of the first new bullet; its newline splits it."""
+    requests, _after = _projected_push(
+        DocModel(_TABLE_THEN_PARAGRAPH),
+        _THREE_COLUMN_TABLE + _BULLETS + "A closing paragraph.\n",
+    )
+
+    table_at = next(
+        i for i, r in enumerate(requests) if "insertTable" in r
+    )
+    index = requests[table_at]["insertTable"]["location"]["index"]
+    resets = [
+        r["deleteParagraphBullets"]["range"]
+        for r in requests[table_at + 1:]
+        if "deleteParagraphBullets" in r
+    ]
+    assert {"startIndex": index, "endIndex": index + 1} in resets
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # TITLE / SUBTITLE have no markdown syntax (projection rule 2)
 # ─────────────────────────────────────────────────────────────────────────────
 
