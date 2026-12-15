@@ -1350,6 +1350,50 @@ class TestFastForwardPreservesLocalStyle:
         assert "1. one\n2. TWO EDITED\n3. three" in text
 
 
+class TestRestyledUnchangedRemoteIsNotAMerge:
+    """Regression tests for #185: a version bump whose remote text only restyles the base
+    must classify as local-only, not as a merge with style-only conflicts."""
+
+    LOCAL = TestFastForwardPreservesLocalStyle.LOCAL
+    ROUND_TRIPPED = TestFastForwardPreservesLocalStyle.ROUND_TRIPPED
+    EDITED = LOCAL.replace("2. two", "2. two (edited)").replace("for more.", "for more, locally.")
+
+    def _setup(self, tmp_path, remote_content):  # type: ignore[no-untyped-def]
+        local = tmp_path / "doc.md"
+        state, state_path = _synced_state(tmp_path, str(local), self.LOCAL, remote_version="v1")
+        local.write_text(self.EDITED, encoding="utf-8")
+        return local, state, state_path, FakeBackend(remote_version="v2", remote_content=remote_content)
+
+    def test_preview_reports_local_only(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        local, state, state_path, backend = self._setup(tmp_path, self.ROUND_TRIPPED)
+
+        preview = preview_pull(_mapping(str(local)), backend, state, str(tmp_path))
+
+        assert preview.action == "local-only"
+        assert preview.conflict_count == 0
+        assert not os.path.exists(state_path)
+
+    def test_pull_leaves_local_edits_alone_and_records_new_version(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        local, state, state_path, backend = self._setup(tmp_path, self.ROUND_TRIPPED)
+
+        outcome = orchestrate_pull(_mapping(str(local)), backend, state, str(tmp_path), state_path)
+
+        assert outcome.action == "local-only"
+        assert local.read_text(encoding="utf-8") == self.EDITED
+        assert not local.with_name("doc.md.orig").exists()
+        entry = state.get(str(local))
+        assert entry is not None and entry.remote_version == "v2"
+        assert entry.local_hash == sha256_of_content(self.LOCAL)
+
+    def test_real_remote_edit_still_merges(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        remote = self.ROUND_TRIPPED.replace("# Title", "# Title edited remotely")
+        local, state, state_path, backend = self._setup(tmp_path, remote)
+
+        preview = preview_pull(_mapping(str(local)), backend, state, str(tmp_path))
+
+        assert preview.action == "would-merge"
+
+
 class TestPreserveLocalStyleNeverDropsRemoteEdits:
     """A style-insensitive key must not hide a real remote edit (review of #194)."""
 
