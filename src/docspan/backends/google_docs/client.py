@@ -301,14 +301,26 @@ class GoogleDocsClient:
             resolved, author.displayName) with resolved=True comments
             excluded.
         """
-        response = self._with_backoff(
-            lambda: self.drive_service.comments().list(
-                fileId=doc_id,
-                fields="comments(id,content,quotedFileContent,resolved,author(displayName))",
-                includeDeleted=False,
-            ).execute()
-        )
-        comments = response.get("comments", [])
+        fields = "nextPageToken,comments(id,content,quotedFileContent,resolved,author(displayName))"
+        comments: List[dict] = []
+        page_token: Optional[str] = None
+        while True:
+            token = page_token
+
+            def _list() -> dict:
+                return cast(dict, self.drive_service.comments().list(
+                    fileId=doc_id,
+                    fields=fields,
+                    pageSize=100,
+                    pageToken=token,
+                    includeDeleted=False,
+                ).execute())
+
+            resp = self._with_backoff(_list)
+            comments.extend(resp.get("comments", []))
+            page_token = resp.get("nextPageToken")
+            if not page_token:
+                break
         return [c for c in comments if not c.get("resolved")]
 
     def get_doc_content(self, doc_id: str) -> str:

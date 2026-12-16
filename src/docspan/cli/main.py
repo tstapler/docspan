@@ -319,8 +319,8 @@ def push(
         "--fail-on-comment-loss",
         help=(
             "Exit non-zero if any paragraph was (or would be) rewritten to add native "
-            "blockquote styling, losing an anchored comment. Reporting only — never "
-            "blocks the write itself; see STYLE_UPGRADE_COUNT in the output."
+            "blockquote styling (see STYLE_UPGRADE_COUNT in the output), whether or not "
+            "a comment is anchored to it. Reporting only — never blocks the write itself."
         ),
     ),
 ) -> None:
@@ -506,7 +506,7 @@ def push(
 
     # Emitted on every run (dry-run or real), always, even when 0 — see
     # docs/backends/google-docs.md. No color/glyphs: this line is meant to be
-    # machine-parsed (e.g. from CI). --fail-on-comment-loss is a purely
+    # machine-parsed (e.g. from CI). --fail-on-comment-loss (a legacy name: it fires on any style upgrade) is a purely
     # post-hoc check here (never gates the write itself, which stays push()'s
     # job per the Story 1.2.3/1.2.4 note above).
     console.print(f"STYLE_UPGRADE_COUNT={style_upgrade_count}")

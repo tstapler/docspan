@@ -65,6 +65,27 @@ class TestListComments:
         assert len(comments) == 1
         assert comments[0]["id"] == "c1"
 
+    def test_list_comments_paginates_past_the_first_page(
+        self, make_client: Callable[[], GoogleDocsClient]
+    ) -> None:
+        client = make_client()
+        execute_mock = client.drive_service.comments.return_value.list.return_value.execute
+        page1 = [{"id": f"c{i}", "resolved": False} for i in range(20)]
+        page2 = [
+            {"id": "anchored", "quotedFileContent": {"value": "A note"}, "resolved": False},
+            {"id": "done", "resolved": True},
+        ]
+        execute_mock.side_effect = [
+            {"comments": page1, "nextPageToken": "tok2"},
+            {"comments": page2},
+        ]
+
+        comments = client.list_comments("doc-1")
+
+        assert [c["id"] for c in comments] == [f"c{i}" for i in range(20)] + ["anchored"]
+        list_mock = client.drive_service.comments.return_value.list
+        assert [c.kwargs["pageToken"] for c in list_mock.call_args_list] == [None, "tok2"]
+
     def test_list_comments_returns_open_comment_for_scratch_doc(
         self, make_client: Callable[[], GoogleDocsClient]
     ) -> None:
@@ -934,3 +955,43 @@ def test_unresolved_anchor_and_unresolvable_relative_link_not_flagged() -> None:
         [_spanned(TextSpan("a"))], [_spanned(TextSpan("a", link="other.md"))]
     )
     assert entries == [] and unchanged == 1
+
+
+def _upgrade_entry(text: str = "A note") -> DiffEntry:
+    return DiffEntry(
+        kind="change", current_text=f"> {text}", target_text=text, style="NORMAL_TEXT"
+    )
+
+
+@pytest.mark.parametrize(
+    "quoted",
+    [
+        "first paragraph\nA note",  # quote spans paragraphs, ends in the blockquote
+        "A note\nnext paragraph",  # quote starts in the blockquote
+        "A note &amp; more",  # HTML-escaped text; unescapes to contain "A note"
+        "> A note",
+    ],
+)
+def test_find_high_risk_paragraphs_should_TreatOverlappingQuoteAsAnchored(quoted: str) -> None:
+    comments = [{"id": "c1", "quotedFileContent": {"value": quoted}}]
+
+    result = find_high_risk_paragraphs([_upgrade_entry()], comments)
+
+    assert [hr.reasons for hr in result] == [["comment", "style_upgrade"]]
+
+
+def test_find_high_risk_paragraphs_should_MatchEscapedParagraphText() -> None:
+    entry = _upgrade_entry("Fish & chips")
+    comments = [{"id": "c1", "quotedFileContent": {"value": "Fish &amp; chips"}}]
+
+    result = find_high_risk_paragraphs([entry], comments)
+
+    assert [hr.reasons for hr in result] == [["comment", "style_upgrade"]]
+
+
+def test_find_high_risk_paragraphs_should_IgnoreQuoteOnUnrelatedParagraphs() -> None:
+    comments = [{"id": "c1", "quotedFileContent": {"value": "elsewhere\nanother place"}}]
+
+    result = find_high_risk_paragraphs([_upgrade_entry()], comments)
+
+    assert [hr.reasons for hr in result] == [["style_upgrade"]]

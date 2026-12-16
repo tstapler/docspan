@@ -9,6 +9,7 @@ itself — never by a separately-fetched CLI-layer preview.
 """
 from __future__ import annotations
 
+import html
 from dataclasses import dataclass, field
 from typing import Dict, List, Literal, Optional, Tuple
 
@@ -41,6 +42,26 @@ class HighRiskParagraph:
     paragraph_text: str
     reasons: List[Literal["comment", "native_glyph", "style_upgrade"]]
     comments: List[AtRiskComment] = field(default_factory=list)
+
+
+def _quote_overlaps_paragraph(quoted: str, paragraph: str) -> bool:
+    """Conservative "could this comment be anchored here?" check.
+
+    Drive reports a multi-paragraph anchor as one newline-joined string and may
+    HTML-escape it, so compare per line after unescaping, and in both
+    directions (a quote part inside the paragraph, or the paragraph, minus a
+    legacy "> " prefix, inside a quote part). Over-matching only costs a
+    --force; under-matching destroys a comment.
+    """
+    para = html.unescape(paragraph)
+    para_body = para[2:] if para.startswith("> ") else para
+    for raw in html.unescape(quoted).splitlines():
+        part = raw.strip()
+        if not part:
+            continue
+        if part in para or (para_body.strip() and para_body.strip() in part):
+            return True
+    return False
 
 
 def find_high_risk_paragraphs(
@@ -84,7 +105,7 @@ def find_high_risk_paragraphs(
             quoted = (comment.get("quotedFileContent") or {}).get("value")
             if not quoted:
                 continue
-            if quoted in current_text:
+            if quoted in current_text or _quote_overlaps_paragraph(quoted, current_text):
                 at_risk_comments.append(
                     AtRiskComment(
                         id=comment.get("id"),
