@@ -1722,6 +1722,24 @@ class DocsRequestBuilder:
                     # places it after that delete group in the sort below, so
                     # the delete still runs before the insert that replaces it.
                     groups.append((delete_start, 1, requests))
+                # An old empty anchor is deleted once per new table, wherever the
+                # old table sits in the block; this removes the user's empty
+                # paragraph and anything attached to it (e.g. a comment anchor).
+                new_tables = sum(isinstance(n, DocsTableNode) for n in target[j1:j2])
+                anchored = [
+                    n for n in current[i1:i2]
+                    if isinstance(n, DocsTableNode) and n.anchored_by_empty_paragraph
+                ]
+                for old in anchored[:new_tables]:
+                    # insertTable writes its own anchoring newline, so the old
+                    # empty anchor would survive as a stray blank (#190).
+                    # Anchored below delete_start, so it runs after the inserts.
+                    anchor = old.start_index - 1
+                    groups.append((anchor, 0, [{
+                        "deleteContentRange": {
+                            "range": {"startIndex": anchor, "endIndex": old.start_index}
+                        }
+                    }]))
 
         # Descending by anchor so later edits never shift an earlier one's
         # coordinates; at a tied anchor, non-insert groups (is_insert=0)
@@ -2939,6 +2957,18 @@ class DocsRequestBuilder:
                         "columns": max(node.num_cols, 1),
                     }
                 })
+                if not before_newline:
+                    # insertTable's own newline splits the paragraph at the insert
+                    # point and inherits its bullet and style (#190); reset it.
+                    implicit_range = {"startIndex": insert_at_index, "endIndex": insert_at_index + 1}
+                    requests.append({
+                        "updateParagraphStyle": {
+                            "range": dict(implicit_range),
+                            "paragraphStyle": {"namedStyleType": "NORMAL_TEXT"},
+                            "fields": "namedStyleType",
+                        }
+                    })
+                    requests.append({"deleteParagraphBullets": {"range": implicit_range}})
                 continue
 
             if isinstance(node, DocsImageNode):
