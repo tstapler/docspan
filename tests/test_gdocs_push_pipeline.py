@@ -51,6 +51,8 @@ import pytest
 from docspan.backends.google_docs.backend import GoogleDocsBackend
 from docspan.backends.google_docs.docs_request_builder import DocsRequestBuilder
 from docspan.backends.google_docs.docs_structure_parser import (
+    BLOCKQUOTE_BORDER_MARKER,
+    BLOCKQUOTE_INDENT_PT_PER_LEVEL,
     UNDELETABLE_BOUNDARY_KEYS,
     DocsParagraphNode,
     DocsStructureParser,
@@ -1238,6 +1240,119 @@ def test_the_newline_insert_table_adds_does_not_inherit_a_bullet() -> None:
         if "deleteParagraphBullets" in r
     ]
     assert {"startIndex": index, "endIndex": index + 1} in resets
+
+
+def _anchor_deletes(requests: List[dict], model: DocModel) -> List[dict]:
+    """Delete requests that remove exactly one empty paragraph ("\\n") from the doc."""
+    return [
+        r for r in requests
+        if "deleteContentRange" in r
+        and r["deleteContentRange"]["range"]["endIndex"]
+        - r["deleteContentRange"]["range"]["startIndex"] == 1
+        and model.text_at(
+            r["deleteContentRange"]["range"]["startIndex"],
+            r["deleteContentRange"]["range"]["endIndex"],
+        ) == "\n"
+    ]
+
+
+def _anchored_flags(doc: dict) -> List[bool]:
+    return [
+        n.anchored_by_empty_paragraph
+        for n in structure.parse(doc)
+        if isinstance(n, DocsTableNode)
+    ]
+
+
+def test_a_table_after_an_empty_paragraph_is_flagged_anchored() -> None:
+    assert _anchored_flags(DocModel([Para(""), Table([["a"]]), Para("")]).doc()) == [True]
+
+
+def test_a_table_after_a_non_empty_paragraph_is_not_flagged_anchored() -> None:
+    assert _anchored_flags(DocModel([Para("Intro"), Table([["a"]]), Para("")]).doc()) == [False]
+
+
+def test_a_table_directly_after_another_table_is_not_flagged_anchored() -> None:
+    doc = DocModel([Para("Intro"), Table([["a"]]), Table([["b"]]), Para("")]).doc()
+    assert _anchored_flags(doc) == [False, False]
+
+
+def test_a_table_after_an_empty_blockquote_paragraph_is_not_flagged_anchored() -> None:
+    doc = DocModel([Para(""), Table([["a"]]), Para("")]).doc()
+    quote_style = doc["body"]["content"][0]["paragraph"]["paragraphStyle"]
+    quote_style["borderLeft"] = dict(BLOCKQUOTE_BORDER_MARKER)
+    quote_style["indentStart"] = {"magnitude": BLOCKQUOTE_INDENT_PT_PER_LEVEL, "unit": "PT"}
+    paragraph = next(n for n in structure.parse(doc) if isinstance(n, DocsParagraphNode))
+    assert paragraph.is_blockquote and paragraph.text == ""
+    assert _anchored_flags(doc) == [False]
+
+
+def test_a_table_after_a_multi_index_empty_paragraph_is_not_flagged_anchored() -> None:
+    doc = DocModel([Para(""), Table([["a"]]), Para("")]).doc()
+    content = doc["body"]["content"]
+    content[0]["endIndex"] += 1  # an empty-text paragraph that is not a bare "\n"
+    content[1]["startIndex"] += 1
+    content[1]["endIndex"] += 1
+    paragraph = next(n for n in structure.parse(doc) if isinstance(n, DocsParagraphNode))
+    assert paragraph.text == "" and paragraph.end_index - paragraph.start_index == 2
+    assert _anchored_flags(doc) == [False]
+
+
+def test_no_anchor_is_deleted_for_a_table_after_a_non_empty_paragraph() -> None:
+    model = DocModel([
+        Para("Intro"), Table([["Shape", "Example"], ["A", "one"]]),
+        Para("Old paragraph."), Para(""),
+    ])
+    requests, _after = _projected_push(
+        model, "Intro\n\n" + _THREE_COLUMN_TABLE + "Old paragraph.\n"
+    )
+    assert any("insertTable" in r for r in requests)
+    assert _anchor_deletes(requests, model) == []
+
+
+def test_rewriting_a_table_resets_the_inserted_paragraph_to_normal_text() -> None:
+    requests, _after = _projected_push(
+        DocModel(_TABLE_THEN_PARAGRAPH),
+        _THREE_COLUMN_TABLE + _BULLETS + "A closing paragraph.\n",
+    )
+    table_at = next(i for i, r in enumerate(requests) if "insertTable" in r)
+    index = requests[table_at]["insertTable"]["location"]["index"]
+    style_resets = [
+        r["updateParagraphStyle"] for r in requests[table_at + 1:]
+        if "updateParagraphStyle" in r
+        and r["updateParagraphStyle"]["paragraphStyle"] == {"namedStyleType": "NORMAL_TEXT"}
+    ]
+    assert {
+        "range": {"startIndex": index, "endIndex": index + 1},
+        "paragraphStyle": {"namedStyleType": "NORMAL_TEXT"},
+        "fields": "namedStyleType",
+    } in style_resets
+
+
+def test_a_heading_before_an_anchored_table_in_the_changed_block_adds_no_blank() -> None:
+    model = DocModel([
+        Para("Head"), Para(""), Table([["Shape", "Example"], ["A", "one"]]),
+        Para("Old paragraph."), Para("Mid."), Para(""),
+    ])
+    _requests, after = _projected_push(
+        model, "Heading text\n\n" + _THREE_COLUMN_TABLE + "New paragraph.\n\nMid.\n"
+    )
+    kinds = [u.text if isinstance(u, Para) else "TABLE" for u in after.units]
+    assert kinds.count("") == 2, f"only the new anchor and terminal blank: {kinds}"
+
+
+def test_replacing_two_tables_around_an_empty_paragraph_adds_no_blank() -> None:
+    model = DocModel([
+        Para("Intro"), Table([["a", "b"]]), Para(""), Table([["c", "d"]]),
+        Para("Tail."), Para(""),
+    ])
+    target = (
+        "Intro\n\n| x | y | z |\n|---|---|---|\n| 1 | 2 | 3 |\n\n"
+        "| p | q | r |\n|---|---|---|\n| 4 | 5 | 6 |\n\nTail.\n"
+    )
+    _requests, after = _projected_push(model, target)
+    kinds = [u.text if isinstance(u, Para) else "TABLE" for u in after.units]
+    assert kinds.count("") == 3, f"leading and between anchors plus terminal: {kinds}"
 
 
 # ─────────────────────────────────────────────────────────────────────────────

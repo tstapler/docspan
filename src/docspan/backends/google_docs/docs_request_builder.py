@@ -1730,19 +1730,22 @@ class DocsRequestBuilder:
                     # places it after that delete group in the sort below, so
                     # the delete still runs before the insert that replaces it.
                     groups.append((delete_start, 1, requests))
-                first = current[i1]
-                if (
-                    isinstance(first, DocsTableNode)
-                    and first.anchored_by_empty_paragraph
-                    and isinstance(target[j1], DocsTableNode)
-                ):
-                    # The new table's insertTable writes its own anchoring newline,
-                    # so the old empty anchor would survive as a stray blank (#190).
-                    # Anchored lower than delete_start, so it runs after the inserts.
-                    anchor = first.start_index - 1
+                # An old empty anchor is deleted once per new table, wherever the
+                # old table sits in the block; this removes the user's empty
+                # paragraph and anything attached to it (e.g. a comment anchor).
+                new_tables = sum(isinstance(n, DocsTableNode) for n in target[j1:j2])
+                anchored = [
+                    n for n in current[i1:i2]
+                    if isinstance(n, DocsTableNode) and n.anchored_by_empty_paragraph
+                ]
+                for old in anchored[:new_tables]:
+                    # insertTable writes its own anchoring newline, so the old
+                    # empty anchor would survive as a stray blank (#190).
+                    # Anchored below delete_start, so it runs after the inserts.
+                    anchor = old.start_index - 1
                     groups.append((anchor, 0, [{
                         "deleteContentRange": {
-                            "range": {"startIndex": anchor, "endIndex": first.start_index}
+                            "range": {"startIndex": anchor, "endIndex": old.start_index}
                         }
                     }]))
 
