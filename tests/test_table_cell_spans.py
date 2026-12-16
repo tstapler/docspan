@@ -805,3 +805,49 @@ class TestDryRunReportsCellLinkChanges:
 
         assert [e for e in entries if e.span_changes] == []
         assert entries == [] and unchanged >= 1
+
+    def test_added_bold_in_a_cell_is_reported_and_push_writes_it(self) -> None:
+        doc = _doc_with_rows([
+            [_cell("ref", 30), _cell("note", 34)],
+            [_cell("docs", 40), _cell("x", 46)],
+        ])
+        target = markdown.parse("## A1 — Current state\n\n| ref | note |\n| --- | --- |\n| **docs** | x |\n")
+
+        entries, _ = builder.diff_summary(structure.parse(doc), target)
+        written = builder.build_table_cell_span_requests(doc, target)
+
+        changed = [e for e in entries if e.span_changes]
+        assert [(e.current_text, [c.new_bold for c in e.span_changes]) for e in changed] == [("docs", [True])]
+        assert [r["updateTextStyle"]["textStyle"] for r in written if "updateTextStyle" in r] == [{"bold": True}]
+
+    def test_only_the_changed_cells_of_a_same_text_table_are_listed(self) -> None:
+        doc = _doc_with_rows([
+            [_cell("ref", 30), _cell("note", 34)],
+            [_cell("a", 40, link={"url": "https://old.example.com"}), _cell("b", 44)],
+            [_cell("c", 48, link={"url": "https://same.example.com"}), _cell("d", 52)],
+        ])
+        target = markdown.parse(
+            "## A1 — Current state\n\n| ref | note |\n| --- | --- |\n"
+            "| [a](https://new.example.com) | b |\n| [c](https://same.example.com) | d |\n"
+        )
+
+        entries, _ = builder.diff_summary(structure.parse(doc), target)
+
+        assert [(e.current_text, e.span_changes[0].new_link) for e in entries] == [
+            ("a", "https://new.example.com")
+        ]
+
+    def test_a_cell_push_cannot_place_is_not_reported(self) -> None:
+        """A person chip makes `_cell_placement` decline, so push writes nothing for the cell."""
+        chip_cell = {"content": [{"startIndex": 40, "endIndex": 50, "paragraph": {"elements": [
+            {"textRun": {"content": "docs", "textStyle": {}}},
+            {"person": {"personProperties": {"name": "Ann"}}},
+            {"textRun": {"content": "\n", "textStyle": {}}},
+        ]}}]}
+        doc = _doc_with_rows([[_cell("ref", 30)], [chip_cell]])
+        target = markdown.parse("## A1 — Current state\n\n| ref |\n| --- |\n| [docs](https://new.example.com) |\n")
+
+        entries, _ = builder.diff_summary(structure.parse(doc), target)
+
+        assert builder.build_table_cell_span_requests(doc, target) == []
+        assert [e for e in entries if e.span_changes] == []
