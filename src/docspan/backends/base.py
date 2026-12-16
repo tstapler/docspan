@@ -41,6 +41,10 @@ class PullResult:
     doc_id: str
     local_path: str
     message: Optional[str] = None
+    # The pull wrote content a push must not run over (e.g. a sourceless image
+    # replaced a local mermaid fence). The orchestrator then withholds the new
+    # sync state so every later pull re-warns until the user resolves it.
+    blocks_push: bool = False
 
 
 @dataclass

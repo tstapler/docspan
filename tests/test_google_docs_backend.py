@@ -1792,6 +1792,8 @@ class TestStructuralPullWarnsOnSourcelessImages:
         assert "fence source may have been overwritten" in message
         assert "git" in message and ".orig" in message
         assert "blank it in the Doc" not in message
+        assert "`.orig` backup if present" in message
+        assert result.blocks_push is True
 
     def test_inline_drawing_without_content_uri_does_not_warn(
         self, tmp_path, make_backend: Callable[[], tuple[GoogleDocsBackend, MagicMock]]
@@ -1840,6 +1842,7 @@ class TestStructuralPullWarnsOnSourcelessImages:
 
         assert result.status == "warning"
         assert "01-section-1.md" in (result.message or "")
+        assert result.blocks_push is True
         assert "kix.a" in (result.message or "")
 
 

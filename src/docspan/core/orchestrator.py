@@ -845,6 +845,8 @@ def _first_sync_pull(
     if result.status in ("ok", "warning") and os.path.exists(mapping.local):
         with open(mapping.local, encoding="utf-8") as fh:
             new_content = fh.read()
+        if result.blocks_push:
+            return outcome
         _record_state(
             state, state_path, state_dir, mapping.local, mapping,
             new_content, remote_version or "",
@@ -896,6 +898,8 @@ def _fast_forward_pull(
                 if not orig_existed:
                     with contextlib.suppress(FileNotFoundError):
                         os.unlink(mapping.local + ORIG_SUFFIX)
+        if result.blocks_push:
+            return outcome
         _record_state(
             state, state_path, state_dir, mapping.local, mapping,
             new_content, remote_version,
@@ -952,10 +956,11 @@ def _merge_pull(
     with open(mapping.local, "w", encoding="utf-8") as fh:
         fh.write(merge_result.merged)
 
-    _record_state(
-        state, state_path, state_dir, mapping.local, mapping,
-        merge_result.merged, remote_version,
-    )
+    if not tmp_result.blocks_push:
+        _record_state(
+            state, state_path, state_dir, mapping.local, mapping,
+            merge_result.merged, remote_version,
+        )
 
     return PullOutcome(
         local_path=mapping.local,
@@ -1245,8 +1250,10 @@ def _orchestrate_pull_sectioned(
             raise
 
         # Only reached once the atomic swap above has actually succeeded —
-        # see the `save=False` calls throughout the loop.
-        state.save(state_path)
+        # see the `save=False` calls throughout the loop. A push-blocking
+        # warning leaves the on-disk state stale so the next sync re-pulls.
+        if not pull_result.blocks_push:
+            state.save(state_path)
 
         if any_merge or any_conflicts:
             action = "merged"

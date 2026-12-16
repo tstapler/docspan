@@ -1572,6 +1572,7 @@ class GoogleDocsBackend(Backend):
                         doc_id=doc_id,
                         local_path=local_path,
                         message="\n".join(messages),
+                        blocks_push=sourceless_note is not None,
                     )
                 return PullResult(status="ok", doc_id=doc_id, local_path=local_path)
 
@@ -1837,7 +1838,11 @@ class GoogleDocsBackend(Backend):
             ]
             if messages:
                 return PullResult(
-                    status="warning", doc_id=doc_id, local_path=local_dir, message="\n".join(messages)
+                    status="warning",
+                    doc_id=doc_id,
+                    local_path=local_dir,
+                    message="\n".join(messages),
+                    blocks_push=bool(sourceless_notes),
                 )
             return PullResult(status="ok", doc_id=doc_id, local_path=local_dir)
         except TabNotFoundError as exc:

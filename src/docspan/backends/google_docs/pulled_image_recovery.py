@@ -80,7 +80,7 @@ def describe_sourceless(count: int, ids: List[str], where: str = "") -> Optional
         f"⚠ pulled {count} image(s) as `![]()`{where} (Doc image id: {named}): the Doc gave no "
         "contentUri, so if one was a mermaid diagram it could not be restored from the sidecar "
         "or appendix, and its local fence source may have been overwritten. If so, restore the "
-        "fence from git (`git diff`/`git checkout -- <file>`) or the `.orig` backup before "
+        "fence from git history (`git diff`/`git checkout -- <file>`) or the `.orig` backup if present, before "
         "editing further"
     )
 

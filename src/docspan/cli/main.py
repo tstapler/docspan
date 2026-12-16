@@ -892,6 +892,7 @@ def _sync_pull_step(
                 f"   [yellow]Merge conflicts ({outcome.conflict_count}) written to "
                 f"{mapping.local}. Resolve with: docspan conflicts resolve {mapping.local}[/yellow]"
             )
+            _pull_warning_status(outcome)
             return "needs-resolve"
         console.print("   [green]Merged cleanly.[/green]")
         return _pull_warning_status(outcome)
@@ -911,11 +912,14 @@ def _sync_pull_step(
 
 
 def _pull_warning_status(outcome: PullOutcome) -> Literal["ok", "warning"]:
-    """Print a pull warning's message and report "warning" so `sync` skips the push."""
-    if not (outcome.result and outcome.result.status == "warning"):
+    """Print a pull warning's message; "warning" (skip the push) only if it blocks pushing."""
+    result = outcome.result
+    if not (result and result.status == "warning"):
         return "ok"
-    if outcome.result.message:
-        console.print(f"   [dim]{escape(outcome.result.message)}[/dim]")
+    if result.message:
+        console.print(f"   [dim]{escape(result.message)}[/dim]")
+    if not result.blocks_push:
+        return "ok"
     console.print("   [yellow]Push skipped: review the pull warning above first.[/yellow]")
     return "warning"
 
