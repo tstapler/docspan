@@ -72,7 +72,7 @@ docspan conflicts resolve docs/design-doc.md --accept remote   # or local, merge
 
 | Command | What it does |
 |---|---|
-| `docspan push [FILES]...` | Push local markdown to remote docs (`--dry-run`; `--force` also overrides the refusal when the remote was edited since the last sync; `--fail-on-comment-loss` exits non-zero when any paragraph is rewritten to add native blockquote styling, commented or not) |
+| `docspan push [FILES]...` | Push local markdown to remote docs (`--dry-run`; `--force` also overrides the refusal when the remote was edited since the last sync; `--fail-on-style-upgrade` (deprecated alias `--fail-on-comment-loss`) exits non-zero when any paragraph is rewritten to add native blockquote styling, commented or not) |
 | `docspan pull [FILES]...` | Pull remote docs into local markdown, with three-way merge |
 | `docspan sync [FILES]...` | Pull, then push, each mapping |
 | `docspan status` | Show configured mappings |

@@ -3902,6 +3902,49 @@ class TestPushSectioned:
         assert result.message == str(DiffTooExpensive("document", 6000, 3000))
         fake_client.batch_update.assert_not_called()
 
+    def _sectioned_legacy_blockquote_setup(self, tmp_path, backend, fake_client, comments):  # type: ignore[no-untyped-def]
+        """Pull a sectioned doc, then make the live doc's section-1 body a legacy "> " paragraph."""
+        fake_client.get_document.return_value = _sectioned_doc()
+        local_dir = tmp_path / "doc"
+        backend.pull_sectioned("doc-1", str(local_dir), split_level="HEADING_1")
+        content = [_body_paragraph("Preamble content.")]
+        for i in range(1, 6):
+            content.append(_heading_paragraph(f"Section {i}", heading_id=f"h.section{i}"))
+            content.append(_body_paragraph("> Body of section 1." if i == 1 else f"Body of section {i}."))
+        fake_client.get_document.return_value = {
+            "revisionId": "rev-legacy-sectioned",
+            "body": {"content": _with_real_indices(content)},
+        }
+        fake_client.list_comments.return_value = comments
+        fake_client.batch_update.return_value = {}
+        return local_dir
+
+    def test_push_sectioned_does_not_block_on_style_upgrade_alone(
+        self, tmp_path, make_backend: Callable[[], tuple[GoogleDocsBackend, MagicMock]]
+    ) -> None:  # type: ignore[no-untyped-def]
+        backend, fake_client = make_backend()
+        local_dir = self._sectioned_legacy_blockquote_setup(tmp_path, backend, fake_client, [])
+
+        result = backend.push_sectioned(str(local_dir), "doc-1", force=False)
+
+        assert result.status in ("ok", "warning"), result.message
+        fake_client.batch_update.assert_called()
+
+    def test_push_sectioned_blocks_style_upgrade_with_an_anchored_comment(
+        self, tmp_path, make_backend: Callable[[], tuple[GoogleDocsBackend, MagicMock]]
+    ) -> None:  # type: ignore[no-untyped-def]
+        backend, fake_client = make_backend()
+        comments = [
+            {"id": "c1", "quotedFileContent": {"value": "Body of section 1."}, "author": {"displayName": "R"}}
+        ]
+        local_dir = self._sectioned_legacy_blockquote_setup(tmp_path, backend, fake_client, comments)
+
+        result = backend.push_sectioned(str(local_dir), "doc-1", force=False)
+
+        assert result.status == "blocked"
+        assert "COMMENT AT RISK" in (result.message or "")
+        fake_client.batch_update.assert_not_called()
+
     def test_diff_too_expensive_status_diverges_between_push_and_push_sectioned_by_design(
         self, tmp_path, monkeypatch, make_backend: Callable[[], tuple[GoogleDocsBackend, MagicMock]]
     ) -> None:  # type: ignore[no-untyped-def]
