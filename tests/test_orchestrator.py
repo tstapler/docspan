@@ -727,6 +727,26 @@ class TestOrchestrateSectioned:
         assert str(directory / "01-intro.md.orig") in (outcome.result.message or "")
         assert "kix.a" in (outcome.result.message or "")
 
+    def test_sectioned_clean_merge_loss_backs_up_pre_pull_local(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        fence = "```mermaid\ngraph TD\n  A-->B\n```"
+        base = f"intro\n\nfiller\n\n{fence}\n"
+        local_text = f"local intro\n\nfiller\n\n{fence}\n"
+        directory, mapping, state = self._fence_section_setup(
+            tmp_path, local_text, base, with_state=True
+        )
+        backend = FakeBackend(
+            section_files={"01-intro.md": "intro\n\nfiller\n\n![]()\n"},
+            sourceless_by_section={"01-intro.md": ["kix.a"]},
+        )
+
+        outcome = orchestrate_pull(mapping, backend, state, str(tmp_path), str(tmp_path / "s.json"))
+
+        assert outcome.action == "merged" and not outcome.has_conflicts
+        assert outcome.result is not None and outcome.result.lost_local_content
+        orig = directory / "01-intro.md.orig"
+        assert str(orig) in (outcome.result.message or "")
+        assert orig.read_text(encoding="utf-8") == local_text
+
     def test_sectioned_conflict_does_not_claim_a_lost_fence(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         f1, f2 = "```mermaid\nA-->B\n```", "```mermaid\nC-->D\n```"
         directory, mapping, state = self._fence_section_setup(
