@@ -403,7 +403,8 @@ class PushPreview:
                     lines.append(f"  - {entry.current_text}")
             elif entry.kind == "change":
                 if entry.span_changes and entry.current_text == entry.target_text:
-                    lines.append(f"  ~ {entry.current_text} (inline formatting)")
+                    label = "restyle + inline formatting" if entry.restyled else "inline formatting"
+                    lines.append(f"  ~ {entry.current_text} ({label})")
                 else:
                     lines.append(f"  ~ {entry.current_text} → {entry.target_text}")
                 for sc in entry.span_changes:

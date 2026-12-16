@@ -844,6 +844,21 @@ def test_restyled_paragraph_still_reports_its_link_target_change() -> None:
     assert "https://old.example.com → https://new.example.com" in _render(entries, unchanged)
 
 
+def test_restyled_and_link_changed_paragraph_is_labelled_restyle_plus_inline() -> None:
+    current = [_spanned(TextSpan("docs", link="https://old.example.com"))]
+    heading = _spanned(TextSpan("docs", link="https://new.example.com"))
+    heading.style = "HEADING_2"
+    entries, unchanged = DocsRequestBuilder().diff_summary(current, [heading])
+    assert entries[0].restyled is True
+    assert "(restyle + inline formatting)" in _render(entries, unchanged)
+
+    plain, plain_unchanged = DocsRequestBuilder().diff_summary(
+        [_spanned(TextSpan("hello"))], [_spanned(TextSpan("hel"), TextSpan("lo", bold=True))]
+    )
+    assert plain[0].restyled is False
+    assert "(restyle" not in _render(plain, plain_unchanged)
+
+
 def test_diff_summary_identical_spans_not_flagged() -> None:
     def node():
         return [_spanned(TextSpan("a "), TextSpan("b", link="https://x.example.com"))]

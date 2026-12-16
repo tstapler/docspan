@@ -266,6 +266,8 @@ class DiffEntry:
     # Inline-attribute (link/bold/italic/monospace) differences on a same-text
     # paragraph; empty for every other kind of change.
     span_changes: List[SpanChange] = field(default_factory=list)
+    # True when the paragraph is also restyled (heading level, bullet, nesting).
+    restyled: bool = False
 
 
 class DocsRequestBuilder:
@@ -1445,7 +1447,8 @@ class DocsRequestBuilder:
                     # Pass 2 writes inline styling on restyled paragraphs too,
                     # so span changes are reported alongside a restyle.
                     sc = self._span_changes(current[ci], target[ti], resolver, local_path)
-                    if sc or self._restyles(current[ci], target[ti]):
+                    restyled = self._restyles(current[ci], target[ti])
+                    if sc or restyled:
                         entries.append(
                             DiffEntry(
                                 kind="change",
@@ -1457,6 +1460,7 @@ class DocsRequestBuilder:
                                 ),
                                 edit_group=edit_group,
                                 span_changes=sc,
+                                restyled=restyled,
                             )
                         )
                     else:
