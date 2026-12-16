@@ -1706,11 +1706,13 @@ class TestConflictsResolve:
         assert orig.exists()
         record.assert_called_once()
 
-    def _resolve_remote_with(self, tmp_path, backend_cls, orig_text):  # type: ignore[no-untyped-def]
+    def _resolve_remote_with(self, tmp_path, backend_cls, orig_text, pre_sibling=None):  # type: ignore[no-untyped-def]
         local = tmp_path / "doc.md"
         local.write_text("<<<<<<< ours\nx\n=======\ny\n>>>>>>> theirs\n", encoding="utf-8")
         orig = tmp_path / "doc.md.orig"
         orig.write_text(orig_text, encoding="utf-8")
+        if pre_sibling is not None:
+            (tmp_path / pre_sibling).write_text("an older backup\n", encoding="utf-8")
         cfg = _cfg_file(tmp_path)
         _write_state(tmp_path, str(local), _fake_entry(str(local)))
         with patch("docspan.cli.main.load_config", return_value=_config(_mapping(local=str(local)))), \
@@ -1741,7 +1743,8 @@ class TestConflictsResolve:
 
         orig = self._resolve_remote_with(tmp_path, SiblingBackupBackend, "stale merge backup\n")
         assert not orig.exists()
-        assert (tmp_path / "doc.md.orig.20260101T000000.0").exists()
+        sibling = tmp_path / "doc.md.orig.20260101T000000.0"
+        assert sibling.read_text(encoding="utf-8") == "lost fence\n"
 
     def test_resolve_remote_keeps_an_unchanged_orig_that_already_holds_the_lost_content(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         class LossBackend(FakeBackend):
@@ -1768,7 +1771,23 @@ class TestConflictsResolve:
                 )
 
         orig = self._resolve_remote_with(tmp_path, FailedBackupBackend, "stale merge backup\n")
-        assert orig.exists()
+        assert orig.read_text(encoding="utf-8") == "stale merge backup\n"
+
+    def test_resolve_remote_ignores_a_sibling_backup_that_predates_the_pull(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        class LossBackend(FakeBackend):
+            name = "fake"
+
+            def pull(self, doc_id: str, local_path: str, **kwargs) -> PullResult:  # type: ignore[no-untyped-def]
+                return PullResult(
+                    status="warning", doc_id=doc_id, local_path=local_path,
+                    message="lost fence kix.p", lost_local_content=True,
+                )
+
+        marked = "<<<<<<< ours\nx\n=======\ny\n>>>>>>> theirs\n"
+        orig = self._resolve_remote_with(
+            tmp_path, LossBackend, marked, pre_sibling="doc.md.orig.20200101T000000.0"
+        )
+        assert orig.read_text(encoding="utf-8") == marked
 
     def test_resolve_local_restores_orig_file(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         local = tmp_path / "doc.md"
