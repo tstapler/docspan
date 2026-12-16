@@ -12,7 +12,7 @@ import logging
 import os
 import shutil
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Optional
 
@@ -570,6 +570,25 @@ def _classify_pull(
     return "merge"
 
 
+def _remote_matches_base(base_content: str, theirs_content: str) -> bool:
+    """True when the pulled remote says the same thing as the last-synced base.
+
+    The remote round-trip restyles markdown, and the revision id can move with
+    no edit, so a version bump alone does not mean the remote text changed.
+    """
+    if theirs_content == base_content:
+        return True
+    return "\r" not in base_content and preserve_local_style(base_content, theirs_content) == base_content
+
+
+def _can_skip_merge(status: str, base_content: str, theirs_content: str) -> bool:
+    """Shared gate for preview and real pull: only a clean ("ok") pull may skip the merge.
+
+    A warning means unrepresentable content, which must reach the user.
+    """
+    return status == "ok" and _remote_matches_base(base_content, theirs_content)
+
+
 def _pull_link_kwargs(mapping: "Mapping", mappings: Optional[list]) -> dict:
     """`mappings`/`source_local_path` kwargs so pull can reverse cross-doc Doc URLs.
 
@@ -818,6 +837,8 @@ def _preview_pull_merge(
         os.unlink(tmp_path)
 
     base_content = get_base_content(state_dir, base_hash)
+    if _can_skip_merge(tmp_result.status, base_content, theirs_content):
+        return PullPreview(local_path=mapping.local, action="local-only")
     merge_result = three_way_merge(base_content, theirs_content, local_content)
 
     return PullPreview(
@@ -915,8 +936,6 @@ def _merge_pull(
     mappings: Optional[list] = None,
 ) -> PullOutcome:
     assert mapping.remote_id is not None
-    _write_orig_backup(mapping.local + ORIG_SUFFIX, local_content)
-
     try:
         with tempfile.NamedTemporaryFile(mode="w", suffix=".md", delete=False) as tmp:
             tmp_path = tmp.name
@@ -947,6 +966,16 @@ def _merge_pull(
         )
 
     base_content = get_base_content(state_dir, base_hash)
+    entry = state.get(mapping.local)
+    if entry is not None and _can_skip_merge(tmp_result.status, base_content, theirs_content):
+        state.update(mapping.local, replace(entry, remote_version=remote_version))
+        try:
+            state.save(state_path)
+        except Exception:
+            logger.warning("Failed to save sync state for %s", mapping.local, exc_info=True)
+        return PullOutcome(local_path=mapping.local, action="local-only")
+
+    _write_orig_backup(mapping.local + ORIG_SUFFIX, local_content)
     merge_result = three_way_merge(base_content, theirs_content, local_content)
 
     with open(mapping.local, "w", encoding="utf-8") as fh:
