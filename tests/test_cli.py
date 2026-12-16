@@ -1531,7 +1531,8 @@ class TestSync:
             result = runner.invoke(app, ["pull", "--config", cfg])
         out = _unwrapped(result.output)
         assert result.exit_code == 1, out
-        assert "kix.sec" in out and "01-intro.md.orig" in out
+        squeezed = "".join(out.split())  # Rich wraps a long tmp path mid-name
+        assert "kix.sec" in squeezed and "01-intro.md.orig" in squeezed
         assert section.read_text(encoding="utf-8") == "![]()\n"
         assert Path(str(section) + ".orig").read_text(encoding="utf-8") == fence
 
@@ -1545,7 +1546,8 @@ class TestSync:
             result = runner.invoke(app, ["sync", "--config", cfg])
         out = _unwrapped(result.output)
         assert result.exit_code == 1, out
-        assert "kix.sec" in out and "01-intro.md.orig" in out
+        squeezed = "".join(out.split())  # Rich wraps a long tmp path mid-name
+        assert "kix.sec" in squeezed and "01-intro.md.orig" in squeezed
         assert Path(str(section) + ".orig").read_text(encoding="utf-8") == fence
         assert len(backend.push_calls) == 1
 
