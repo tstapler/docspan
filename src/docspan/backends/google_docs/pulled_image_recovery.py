@@ -23,9 +23,7 @@ import base64
 import binascii
 import hashlib
 import logging
-import os
 import re
-import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Match, Optional
@@ -35,7 +33,6 @@ import requests
 from docspan.backends.google_docs import mermaid_cache_sidecar
 from docspan.backends.google_docs.docs_structure_parser import DocsImageNode
 from docspan.backends.google_docs.mermaid_renderer import lookup_mermaid_source
-from docspan.core.paths import ORIG_SUFFIX
 
 logger = logging.getLogger(__name__)
 
@@ -68,49 +65,6 @@ class ImageRecoveryResult:
 
 def _is_sourceless(node: DocsImageNode) -> bool:
     return not node.src and not node.is_drawing
-
-
-_MERMAID_FENCE = re.compile(r"^[ \t]*```mermaid\b", re.MULTILINE)
-_EMPTY_SRC_IMAGE = re.compile(r"!\[[^\]]*\]\(\)")
-
-
-def fence_replaced_by_empty_image(pre_pull: str, pulled: str) -> bool:
-    """True when the pull dropped a mermaid fence and left an empty-src image.
-
-    Only this combination is a real loss; a no-contentUri image in a doc
-    that never had a fence loses nothing.
-    """
-    return (
-        len(_MERMAID_FENCE.findall(pre_pull)) > len(_MERMAID_FENCE.findall(pulled))
-        and _EMPTY_SRC_IMAGE.search(pulled) is not None
-    )
-
-
-def backup_pre_pull(path: str, content: str) -> str:
-    """Write `content` to `<path>.orig` (or a timestamped sibling if that holds
-    something else), so this loss's backup never overwrites an older one."""
-    backup = path + ORIG_SUFFIX
-    if os.path.exists(backup):
-        with open(backup, encoding="utf-8") as fh:
-            if fh.read() != content:
-                backup = f"{backup}.{time.strftime('%Y%m%dT%H%M%S')}"
-    with open(backup, "w", encoding="utf-8") as fh:
-        fh.write(content)
-    return backup
-
-
-def describe_lost_fence(ids: List[str], location: str, backup: Optional[str]) -> str:
-    named = ", ".join(ids) if ids else "unknown id"
-    restore = (
-        f"the pre-pull file is saved at {backup}; copy the fence back from it"
-        if backup
-        else "restore the fence from git history (`git checkout -- <file>`)"
-    )
-    return (
-        f"⚠ pulled image(s) with no contentUri as `![]()` in {location} (Doc image id: "
-        f"{named}); a local mermaid fence source there was replaced by an empty image. "
-        f"To restore: {restore}"
-    )
 
 
 def recover_pulled_images(

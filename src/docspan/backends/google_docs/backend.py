@@ -75,9 +75,6 @@ from docspan.backends.google_docs.projection import (
     project,
 )
 from docspan.backends.google_docs.pulled_image_recovery import (
-    backup_pre_pull,
-    describe_lost_fence,
-    fence_replaced_by_empty_image,
     recover_pulled_images,
     recover_structural_mermaid_images,
 )
@@ -96,6 +93,12 @@ from docspan.backends.google_docs.tabs import (
     resolve_document_tab,
 )
 from docspan.core.atomic_dir import atomic_replace_dir
+from docspan.core.fence_loss import (
+    backup_pre_pull,
+    describe_lost_fence,
+    fence_replaced_by_empty_image,
+    read_exact,
+)
 from docspan.core.paths import COMMENTS_SUFFIX, find_data_uris
 
 if TYPE_CHECKING:
@@ -103,13 +106,6 @@ if TYPE_CHECKING:
     from docspan.config import GoogleDocsConfig, MarkgateConfig
 
 logger = logging.getLogger(__name__)
-
-
-def _read_if_exists(path: str) -> str:
-    try:
-        return pathlib.Path(path).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return ""
 
 
 class GoogleDocsBackend(Backend):
@@ -1510,6 +1506,7 @@ class GoogleDocsBackend(Backend):
                 # See recover_structural_mermaid_images's docstring.
                 image_nodes = [n for n in nodes if isinstance(n, DocsImageNode)]
                 sourceless_note: Optional[str] = None
+                sourceless_ids: List[str] = []
                 if image_nodes:
                     image_recovery = recover_structural_mermaid_images(
                         markdown_content,
@@ -1521,14 +1518,16 @@ class GoogleDocsBackend(Backend):
                         appendix_entries=appendix_entries or None,
                     )
                     markdown_content = image_recovery.markdown
-                    if image_recovery.sourceless:
-                        pre_path = sidecar_path or local_path
-                        pre_content = _read_if_exists(pre_path)
+                    sourceless_ids = image_recovery.sourceless_ids
+                    # With sidecar_path the pull targets a temp file (merge or
+                    # preview); the caller judges the loss and writes nothing here.
+                    if sourceless_ids and sidecar_path is None:
+                        pre_content = read_exact(local_path)
                         if fence_replaced_by_empty_image(pre_content, markdown_content):
                             sourceless_note = describe_lost_fence(
-                                image_recovery.sourceless_ids,
-                                pre_path,
-                                backup_pre_pull(pre_path, pre_content),
+                                sourceless_ids,
+                                local_path,
+                                backup_pre_pull(local_path, pre_content),
                             )
 
                 # NOT calling _recover_checkbox_state here, deliberately.
@@ -1588,8 +1587,14 @@ class GoogleDocsBackend(Backend):
                         local_path=local_path,
                         message="\n".join(messages),
                         lost_local_content=sourceless_note is not None,
+                        sourceless_image_ids=sourceless_ids,
                     )
-                return PullResult(status="ok", doc_id=doc_id, local_path=local_path)
+                return PullResult(
+                    status="ok",
+                    doc_id=doc_id,
+                    local_path=local_path,
+                    sourceless_image_ids=sourceless_ids,
+                )
 
             doc = self._client.get_document(doc_id)
             resolved_doc, _resolved_tab_id, warning = resolve_document_tab(doc, None)
@@ -1791,12 +1796,13 @@ class GoogleDocsBackend(Backend):
                             appendix_entries=appendix_entries or None,
                         )
                         content = section_recovery.markdown
+                        pre_section = str(sidecar_dir / filename)
                         if section_recovery.sourceless and fence_replaced_by_empty_image(
-                            _read_if_exists(str(target_dir / filename)), content
+                            read_exact(pre_section), content
                         ):
                             sourceless_notes.append(
                                 describe_lost_fence(
-                                    section_recovery.sourceless_ids, str(target_dir / filename), None
+                                    section_recovery.sourceless_ids, pre_section, None, False
                                 )
                             )
                     link_reverser = self._pull_link_reverser(

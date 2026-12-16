@@ -397,6 +397,46 @@ class TestOrchestratePull:
         assert "local edit" in merged
         assert "remote addition" in merged
 
+    def _sourceless_backend(self, remote: str):  # type: ignore[no-untyped-def]
+        class SourcelessBackend(FakeBackend):
+            name = "fake"
+
+            def pull(self, doc_id: str, local_path: str, **kwargs: object) -> PullResult:
+                result = super().pull(doc_id, local_path, **kwargs)
+                result.sourceless_image_ids = ["kix.a"]
+                return result
+
+        return SourcelessBackend(remote_version="v2", remote_content=remote)
+
+    def test_merge_that_loses_a_fence_warns_and_backs_up(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        fence = "```mermaid\ngraph TD\n  A-->B\n```\n"
+        base = f"intro\n\n{fence}\noutro\n"
+        local = tmp_path / "doc.md"
+        local_content = f"local intro\n\n{fence}\noutro\n"
+        local.write_text(local_content, encoding="utf-8")
+        state, state_path = _synced_state(tmp_path, str(local), base, remote_version="v1")
+        backend = self._sourceless_backend("intro\n\n![]()\n\noutro\n")
+
+        outcome = orchestrate_pull(_mapping(str(local)), backend, state, str(tmp_path), state_path)
+
+        assert outcome.action == "merged" and not outcome.has_conflicts
+        assert outcome.result is not None
+        assert outcome.result.status == "warning" and outcome.result.lost_local_content
+        assert "kix.a" in (outcome.result.message or "")
+        assert (tmp_path / "doc.md.orig").read_text(encoding="utf-8") == local_content
+
+    def test_merge_conflict_does_not_claim_a_lost_fence(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        base = "```mermaid\ngraph TD\n  A-->B\n```\n"
+        local = tmp_path / "doc.md"
+        local.write_text("```mermaid\ngraph TD\n  A-->C\n```\n", encoding="utf-8")
+        state, state_path = _synced_state(tmp_path, str(local), base, remote_version="v1")
+        backend = self._sourceless_backend("![]()\n")
+
+        outcome = orchestrate_pull(_mapping(str(local)), backend, state, str(tmp_path), state_path)
+
+        assert outcome.has_conflicts
+        assert outcome.result is not None and not outcome.result.lost_local_content
+
     def test_orig_file_created_before_merge(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         base = "base\n"
         local_content = "local\n"

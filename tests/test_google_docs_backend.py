@@ -1792,9 +1792,53 @@ class TestStructuralPullWarnsOnSourcelessImages:
         assert result.lost_local_content is True
         message = result.message or ""
         assert "kix.a" in message
-        assert "mermaid fence source there was replaced" in message
+        assert "mermaid fence there is gone from the pulled file" in message
         assert f"{local}.orig" in message
         assert (tmp_path / "doc.md.orig").read_text(encoding="utf-8") == self._FENCE
+
+    def test_merge_preview_pull_writes_no_orig_next_to_the_real_file(
+        self, tmp_path, make_backend: Callable[[], tuple[GoogleDocsBackend, MagicMock]]
+    ) -> None:  # type: ignore[no-untyped-def]
+        backend, fake_client = make_backend()
+        fake_client.get_document.return_value = _tab_doc_with_sourceless_image()
+        local = tmp_path / "doc.md"
+        local.write_text(self._FENCE, encoding="utf-8")
+        scratch = tmp_path / "scratch.md"
+
+        result = backend.pull("doc-1", str(scratch), tab_id="t.0", sidecar_path=str(local))
+
+        assert result.sourceless_image_ids == ["kix.a"]
+        assert result.lost_local_content is False
+        assert local.read_text(encoding="utf-8") == self._FENCE
+        assert not list(tmp_path.glob("*.orig*"))
+
+    def test_tilde_and_long_backtick_fences_count_as_fences(self) -> None:
+        from docspan.core.fence_loss import fence_replaced_by_empty_image
+
+        for opener, closer in (("~~~mermaid", "~~~"), ("````mermaid", "````"), ("  ```mermaid", "  ```")):
+            assert fence_replaced_by_empty_image(f"{opener}\nA-->B\n{closer}\n", "![]()\n")
+        assert not fence_replaced_by_empty_image("```python\nx\n```\n", "![]()\n")
+
+    def test_failed_backup_write_downgrades_to_a_warning(
+        self, tmp_path, make_backend: Callable[[], tuple[GoogleDocsBackend, MagicMock]]
+    ) -> None:  # type: ignore[no-untyped-def]
+        backend, fake_client = make_backend()
+        fake_client.get_document.return_value = _tab_doc_with_sourceless_image()
+        local = tmp_path / "doc.md"
+        local.write_text(self._FENCE, encoding="utf-8")
+
+        real_open = open
+
+        def failing_write(path, mode="r", *args, **kwargs):  # type: ignore[no-untyped-def]
+            if "w" in mode:
+                raise OSError("disk full")
+            return real_open(path, mode, *args, **kwargs)
+
+        with mock.patch("docspan.core.fence_loss.open", failing_write, create=True):
+            result = backend.pull("doc-1", str(local), tab_id="t.0")
+
+        assert result.status == "warning"
+        assert "no backup could be written" in (result.message or "")
 
     def test_older_orig_is_kept_and_the_new_backup_is_timestamped(
         self, tmp_path, make_backend: Callable[[], tuple[GoogleDocsBackend, MagicMock]]
@@ -1872,10 +1916,14 @@ class TestStructuralPullWarnsOnSourcelessImages:
             "inlineObjects": {"kix.a": {"inlineObjectProperties": {"embeddedObject": {}}}},
         }
 
-        (tmp_path / "doc").mkdir()
-        (tmp_path / "doc" / "01-section-1.md").write_text(self._FENCE, encoding="utf-8")
+        real = tmp_path / "real"
+        real.mkdir()
+        (real / "01-section-1.md").write_text(self._FENCE, encoding="utf-8")
 
-        result = backend.pull_sectioned("doc-1", str(tmp_path / "doc"), split_level="HEADING_1")
+        # The real flow pulls into a throwaway dir and passes the real one as canonical_dir.
+        result = backend.pull_sectioned(
+            "doc-1", str(tmp_path / "scratch"), split_level="HEADING_1", canonical_dir=str(real)
+        )
 
         assert result.status == "warning"
         assert "01-section-1.md" in (result.message or "")

@@ -12,7 +12,7 @@ import logging
 import os
 import shutil
 import tempfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Optional
 
@@ -26,6 +26,11 @@ from docspan.backends.google_docs.manifest import (
     SectionManifestEntry,
 )
 from docspan.core.atomic_dir import atomic_replace_dir
+from docspan.core.fence_loss import (
+    backup_pre_pull,
+    describe_lost_fence,
+    fence_replaced_by_empty_image,
+)
 from docspan.core.merge import three_way_merge
 from docspan.core.paths import BASE_FILE_SUFFIX, BASE_STORE_DIR, ORIG_SUFFIX, STATE_FILENAME
 from docspan.core.state import MappingState, SyncState, sha256_of_content
@@ -951,6 +956,24 @@ def _merge_pull(
 
     with open(mapping.local, "w", encoding="utf-8") as fh:
         fh.write(merge_result.merged)
+
+    # Judged here, on what was actually written: the backend only saw a temp file.
+    if (
+        tmp_result.sourceless_image_ids
+        and not merge_result.has_conflicts
+        and fence_replaced_by_empty_image(local_content, merge_result.merged)
+    ):
+        note = describe_lost_fence(
+            tmp_result.sourceless_image_ids,
+            mapping.local,
+            backup_pre_pull(mapping.local, local_content),
+        )
+        tmp_result = replace(
+            tmp_result,
+            status="warning",
+            message="\n".join(m for m in (tmp_result.message, note) if m),
+            lost_local_content=True,
+        )
 
     _record_state(
         state, state_path, state_dir, mapping.local, mapping,

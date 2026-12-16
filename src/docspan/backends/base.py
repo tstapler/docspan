@@ -44,6 +44,8 @@ class PullResult:
     # The pull replaced local content (a mermaid fence) with something lossy;
     # `sync` exits non-zero for the run but still records state and pushes.
     lost_local_content: bool = False
+    # Doc image ids pulled as `![]()`; lets a merge-path caller judge the loss.
+    sourceless_image_ids: List[str] = field(default_factory=list)
 
 
 @dataclass
