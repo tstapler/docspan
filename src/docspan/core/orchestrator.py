@@ -581,6 +581,14 @@ def _remote_matches_base(base_content: str, theirs_content: str) -> bool:
     return "\r" not in base_content and preserve_local_style(base_content, theirs_content) == base_content
 
 
+def _can_skip_merge(status: str, base_content: str, theirs_content: str) -> bool:
+    """Shared gate for preview and real pull: only a clean ("ok") pull may skip the merge.
+
+    A warning means unrepresentable content, which must reach the user.
+    """
+    return status == "ok" and _remote_matches_base(base_content, theirs_content)
+
+
 def _pull_link_kwargs(mapping: "Mapping", mappings: Optional[list]) -> dict:
     """`mappings`/`source_local_path` kwargs so pull can reverse cross-doc Doc URLs.
 
@@ -829,7 +837,7 @@ def _preview_pull_merge(
         os.unlink(tmp_path)
 
     base_content = get_base_content(state_dir, base_hash)
-    if _remote_matches_base(base_content, theirs_content):
+    if _can_skip_merge(tmp_result.status, base_content, theirs_content):
         return PullPreview(local_path=mapping.local, action="local-only")
     merge_result = three_way_merge(base_content, theirs_content, local_content)
 
@@ -959,12 +967,7 @@ def _merge_pull(
 
     base_content = get_base_content(state_dir, base_hash)
     entry = state.get(mapping.local)
-    # A warning must reach the user, so only a clean pull may take the shortcut.
-    if (
-        entry is not None
-        and tmp_result.status == "ok"
-        and _remote_matches_base(base_content, theirs_content)
-    ):
+    if entry is not None and _can_skip_merge(tmp_result.status, base_content, theirs_content):
         state.update(mapping.local, replace(entry, remote_version=remote_version))
         try:
             state.save(state_path)

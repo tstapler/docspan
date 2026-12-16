@@ -1397,6 +1397,16 @@ class TestRestyledUnchangedRemoteIsNotAMerge:
         assert outcome.action != "local-only"
         assert outcome.result is not None and outcome.result.status == "warning"
 
+    def test_preview_and_pull_agree_on_a_warning_pull(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        local, state, state_path, backend = self._setup(tmp_path, self.ROUND_TRIPPED)
+        backend.pull_status = "warning"
+
+        preview = preview_pull(_mapping(str(local)), backend, state, str(tmp_path))
+        outcome = orchestrate_pull(_mapping(str(local)), backend, state, str(tmp_path), state_path)
+
+        assert preview.action == "would-merge"
+        assert outcome.action == "merged"
+
     def test_state_save_failure_is_logged_not_raised(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         local, state, state_path, backend = self._setup(tmp_path, self.ROUND_TRIPPED)
 
