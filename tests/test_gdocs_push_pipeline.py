@@ -1298,6 +1298,42 @@ def test_a_table_after_a_multi_index_empty_paragraph_is_not_flagged_anchored() -
     assert _anchored_flags(doc) == [False]
 
 
+def test_a_table_after_an_empty_heading_or_bullet_is_not_flagged_anchored() -> None:
+    heading = DocModel([Para("", style="HEADING_1"), Table([["a"]]), Para("")]).doc()
+    bullet = DocModel([Para("", bullet=True), Table([["a"]]), Para("")]).doc()
+    assert _anchored_flags(heading) == [False]
+    assert _anchored_flags(bullet) == [False]
+
+
+@pytest.mark.parametrize("barrier", [SectionBreak(), TableOfContents()], ids=["section", "toc"])
+def test_a_table_after_an_empty_paragraph_and_a_barrier_is_not_flagged_anchored(
+    barrier: Unit,
+) -> None:
+    doc = DocModel([Para(""), barrier, Table([["a"]]), Para("")]).doc()
+    assert _anchored_flags(doc) == [False]
+
+
+def test_two_anchored_tables_replaced_by_one_table_delete_exactly_one_anchor() -> None:
+    model = DocModel([
+        Para("Intro"), Para(""), Table([["a", "b"]]), Para(""), Table([["c", "d"]]),
+        Para("Tail."), Para(""),
+    ])
+    requests, _after = _projected_push(
+        model, "Intro\n\n| x | y | z |\n|---|---|---|\n| 1 | 2 | 3 |\n\nTail.\n"
+    )
+    assert len(_anchor_deletes(requests, model)) == 1
+
+
+def test_the_anchor_delete_runs_after_the_insert_at_the_same_index() -> None:
+    model = DocModel(_TABLE_THEN_PARAGRAPH)
+    requests, _after = _projected_push(
+        model, _THREE_COLUMN_TABLE + "Old paragraph.\n\nA closing paragraph.\n"
+    )
+    anchor_at = next(i for i, r in enumerate(requests) if r in _anchor_deletes(requests, model))
+    table_at = next(i for i, r in enumerate(requests) if "insertTable" in r)
+    assert table_at < anchor_at
+
+
 def test_no_anchor_is_deleted_for_a_table_after_a_non_empty_paragraph() -> None:
     model = DocModel([
         Para("Intro"), Table([["Shape", "Example"], ["A", "one"]]),

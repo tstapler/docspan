@@ -562,6 +562,8 @@ class DocsStructureParser:
                     isinstance(previous, DocsParagraphNode)
                     and previous.text == ""
                     and not previous.is_blockquote
+                    and previous.style == ParagraphStyle.NORMAL_TEXT
+                    and not previous.is_list_item
                     and previous.end_index - previous.start_index == 1
                     and previous.end_index == table_node.start_index
                 )
