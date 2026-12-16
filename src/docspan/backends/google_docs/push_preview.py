@@ -44,22 +44,26 @@ class HighRiskParagraph:
     comments: List[AtRiskComment] = field(default_factory=list)
 
 
+def _squash_ws(text: str) -> str:
+    return " ".join(text.split())
+
+
 def _quote_overlaps_paragraph(quoted: str, paragraph: str) -> bool:
     """Conservative "could this comment be anchored here?" check.
 
     Drive reports a multi-paragraph anchor as one newline-joined string and may
-    HTML-escape it, so compare per line after unescaping, and in both
+    HTML-escape it, so compare per line after unescaping and whitespace-collapsing, and in both
     directions (a quote part inside the paragraph, or the paragraph, minus a
     legacy "> " prefix, inside a quote part). Over-matching only costs a
     --force; under-matching destroys a comment.
     """
-    para = html.unescape(paragraph)
+    para = _squash_ws(paragraph)
     para_body = para[2:] if para.startswith("> ") else para
     for raw in html.unescape(quoted).splitlines():
-        part = raw.strip()
+        part = _squash_ws(raw)
         if not part:
             continue
-        if part in para or (para_body.strip() and para_body.strip() in part):
+        if part in para or (para_body and para_body in part):
             return True
     return False
 

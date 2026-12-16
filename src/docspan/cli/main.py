@@ -506,9 +506,8 @@ def push(
 
     # Emitted on every run (dry-run or real), always, even when 0 — see
     # docs/backends/google-docs.md. No color/glyphs: this line is meant to be
-    # machine-parsed (e.g. from CI). --fail-on-comment-loss (a legacy name: it fires on any style upgrade) is a purely
-    # post-hoc check here (never gates the write itself, which stays push()'s
-    # job per the Story 1.2.3/1.2.4 note above).
+    # machine-parsed (e.g. from CI). --fail-on-comment-loss is a legacy name: it fires on any style
+    # upgrade, and only post-hoc (push() owns gating the write).
     console.print(f"STYLE_UPGRADE_COUNT={style_upgrade_count}")
     if fail_on_comment_loss and style_upgrade_count > 0:
         had_error = True

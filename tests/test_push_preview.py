@@ -263,6 +263,19 @@ def test_find_high_risk_paragraphs_combines_both_reasons_when_paragraph_has_open
     assert result[0].comments == [AtRiskComment(id="c1", quoted_text="group", author="Bekah")]
 
 
+def test_find_high_risk_paragraphs_matches_comment_quote_ignoring_whitespace_runs() -> None:
+    """A quote with doubled spaces still anchors to a legacy '> ' paragraph."""
+    entries = [
+        DiffEntry(kind="remove", current_text="> alpha beta", target_text="", style="NORMAL_TEXT")
+    ]
+    comments = [{"id": "c1", "quotedFileContent": {"value": "alpha  beta"}, "author": {"displayName": "Bekah"}}]
+
+    result = find_high_risk_paragraphs(entries, comments)
+
+    assert len(result) == 1
+    assert result[0].reasons == ["comment"]
+
+
 def test_find_high_risk_paragraphs_only_considers_remove_and_change_kinds() -> None:
     entries = [
         DiffEntry(kind="add", current_text=None, target_text="[ ] New item", style="NORMAL_TEXT"),
