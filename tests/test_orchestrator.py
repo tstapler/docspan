@@ -725,6 +725,19 @@ class TestOrchestrateSectioned:
 
         assert outcome.result is not None and not outcome.result.lost_local_content
 
+    def test_sectioned_fast_forward_fence_deleted_in_the_doc_is_not_a_loss(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        base = f"intro\n\nf1\n\n{self._FENCE}\nf2\n\n![](https://x/y.png)\n"
+        directory, mapping, state = self._fence_section_setup(tmp_path, base, base, with_state=True)
+        backend = FakeBackend(
+            section_files={"01-intro.md": "intro\n\nf1\n\nf2\n\n![]()\n"},
+            sourceless_by_section={"01-intro.md": ["kix.a"]},
+        )
+
+        outcome = orchestrate_pull(mapping, backend, state, str(tmp_path), str(tmp_path / "s.json"))
+
+        assert outcome.result is not None and not outcome.result.lost_local_content
+        assert (directory / "01-intro.md").read_text(encoding="utf-8") == "intro\n\nf1\n\nf2\n\n![]()\n"
+
     def test_sectioned_first_sync_loss_writes_and_names_orig(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         directory, mapping, state = self._fence_section_setup(
             tmp_path, self._FENCE, self._FENCE, with_state=False

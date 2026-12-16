@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import glob
 import logging
 import os
 import re
@@ -47,7 +48,6 @@ from docspan.core import (
     preview_pull,
     record_state,
 )
-from docspan.core.fence_loss import read_exact
 from docspan.core.paths import BASE_STORE_DIR, ORIG_SUFFIX, STATE_FILENAME
 
 app = typer.Typer(
@@ -1834,20 +1834,17 @@ def _resolve_remote(
     pull_strategy: Literal["auto", "structural"] = "auto",
 ) -> None:
     orig_path = file + ORIG_SUFFIX
-    pre_pull = read_exact(file)
-    orig_before = read_exact(orig_path) if os.path.exists(orig_path) else None
+    siblings_before = set(glob.glob(glob.escape(orig_path) + ".*"))
     result = backend.pull(entry.doc_id, file, tab_id=tab_id, pull_strategy=pull_strategy)
     if result.status not in ("ok", "warning"):
         err_console.print(f"Could not re-fetch remote: {result.message}")
         raise typer.Exit(1)
     if result.status == "warning" and result.message:
         console.print(f"[yellow]{escape(result.message)}[/yellow]")
-    # Keep the .orig only when this pull's lost-fence backup is (or just rewrote) it;
-    # otherwise it is the stale merge backup from the conflict.
-    orig_after = read_exact(orig_path) if os.path.exists(orig_path) else None
-    is_loss_backup = result.lost_local_content and (
-        orig_after != orig_before or orig_after == pre_pull
-    )
+    # On a reported loss the .orig may be the only backup; drop it only when this
+    # pull wrote a distinct sibling backup (or reported no loss: it is a stale merge backup).
+    wrote_sibling = bool(set(glob.glob(glob.escape(orig_path) + ".*")) - siblings_before)
+    is_loss_backup = result.lost_local_content and not wrote_sibling
     if os.path.exists(orig_path) and not is_loss_backup:
         os.unlink(orig_path)
     with open(file, encoding="utf-8") as fh:

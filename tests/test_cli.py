@@ -1743,6 +1743,33 @@ class TestConflictsResolve:
         assert not orig.exists()
         assert (tmp_path / "doc.md.orig.20260101T000000.0").exists()
 
+    def test_resolve_remote_keeps_an_unchanged_orig_that_already_holds_the_lost_content(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        class LossBackend(FakeBackend):
+            name = "fake"
+
+            def pull(self, doc_id: str, local_path: str, **kwargs) -> PullResult:  # type: ignore[no-untyped-def]
+                return PullResult(
+                    status="warning", doc_id=doc_id, local_path=local_path,
+                    message="lost fence kix.k", lost_local_content=True,
+                )
+
+        marked = "<<<<<<< ours\nx\n=======\ny\n>>>>>>> theirs\n"
+        orig = self._resolve_remote_with(tmp_path, LossBackend, marked)
+        assert orig.read_text(encoding="utf-8") == marked
+
+    def test_resolve_remote_keeps_the_orig_when_a_reported_loss_wrote_no_other_backup(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        class FailedBackupBackend(FakeBackend):
+            name = "fake"
+
+            def pull(self, doc_id: str, local_path: str, **kwargs) -> PullResult:  # type: ignore[no-untyped-def]
+                return PullResult(
+                    status="warning", doc_id=doc_id, local_path=local_path,
+                    message="no backup could be written", lost_local_content=True,
+                )
+
+        orig = self._resolve_remote_with(tmp_path, FailedBackupBackend, "stale merge backup\n")
+        assert orig.exists()
+
     def test_resolve_local_restores_orig_file(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         local = tmp_path / "doc.md"
         orig_content = "# Original local content\n"
