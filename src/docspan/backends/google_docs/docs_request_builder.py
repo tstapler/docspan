@@ -266,6 +266,8 @@ class DiffEntry:
     # Inline-attribute (link/bold/italic/monospace) differences on a same-text
     # paragraph; empty for every other kind of change.
     span_changes: List[SpanChange] = field(default_factory=list)
+    # True when the paragraph is also restyled (heading level, bullet, nesting).
+    restyled: bool = False
 
 
 class DocsRequestBuilder:
@@ -1442,7 +1444,11 @@ class DocsRequestBuilder:
                 # it as unchanged would make --dry-run claim nothing happens
                 # while push emits updateParagraphStyle.
                 for ci, ti in zip(range(i1, i2), range(j1, j2)):
-                    if self._restyles(current[ci], target[ti]):
+                    # Pass 2 writes inline styling on restyled paragraphs too,
+                    # so span changes are reported alongside a restyle.
+                    sc = self._span_changes(current[ci], target[ti], resolver, local_path)
+                    restyled = self._restyles(current[ci], target[ti])
+                    if sc or restyled:
                         entries.append(
                             DiffEntry(
                                 kind="change",
@@ -1453,26 +1459,12 @@ class DocsRequestBuilder:
                                     current[ci]
                                 ),
                                 edit_group=edit_group,
+                                span_changes=sc,
+                                restyled=restyled,
                             )
                         )
                     else:
-                        sc = self._span_changes(current[ci], target[ti], resolver, local_path)
-                        if sc:
-                            entries.append(
-                                DiffEntry(
-                                    kind="change",
-                                    current_text=_node_text(current[ci]),
-                                    target_text=_node_text(target[ti]),
-                                    style=_node_style(target[ti]),
-                                    current_is_native_checkbox=_node_is_native_checkbox(
-                                        current[ci]
-                                    ),
-                                    edit_group=edit_group,
-                                    span_changes=sc,
-                                )
-                            )
-                        else:
-                            unchanged_count += 1
+                        unchanged_count += 1
 
             elif tag == "delete":
                 for node in current[i1:i2]:
