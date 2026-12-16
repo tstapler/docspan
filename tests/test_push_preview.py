@@ -1084,3 +1084,20 @@ def test_zero_width_characters_are_ignored_when_comparing() -> None:
     assert _flagged("\ufeffNote", "A Note here")
     assert _flagged("Note", "A No\u200cte\u200d here")
     assert not _flagged("Note", "Foo\u200bnote")
+
+
+@pytest.mark.parametrize(
+    "quote,paragraph",
+    [
+        ("我喜欢苹果和香蕉", "苹果"),
+        ("我喜欢苹果。你呢", "我喜欢苹果。"),
+        ("私は猫が好きです", "猫が好き"),
+        ("ฉันชอบแมว", "ชอบ"),
+        ("snake_case", "snake"),
+        ("my_snake", "snake"),
+        ("v1.2.3 release", "1.2"),
+        ("abc123", "123"),
+    ],
+)
+def test_non_latin_and_non_letter_edges_stay_substring_matches(quote: str, paragraph: str) -> None:
+    assert _flagged(paragraph, quote)

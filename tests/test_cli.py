@@ -553,6 +553,11 @@ class TestPush:
         assert result.exit_code == 0
         assert "STYLE_UPGRADE_COUNT=1" in result.output
 
+    def test_push_help_lists_new_flag_and_hides_deprecated_alias(self) -> None:
+        text = _plain_help("push")
+        assert "--fail-on-style-upgrade" in text
+        assert "--fail-on-comment-loss" not in text
+
     def test_fail_on_comment_loss_passed_with_zero_style_upgrades_stays_exit_zero(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         local = tmp_path / "doc.md"
         local.write_text("content\n", encoding="utf-8")

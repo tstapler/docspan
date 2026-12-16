@@ -54,8 +54,19 @@ def _squash_ws(text: str) -> str:
 
 
 def _contains_whole_words(haystack: str, needle: str) -> bool:
-    """`needle` in `haystack`, but not flanked by a word character on either side."""
-    return re.search(rf"(?<!\w){re.escape(needle)}(?!\w)", haystack) is not None
+    """`needle` in `haystack`, except a match may not split an ASCII-letter run.
+
+    Boundaries are enforced only where both the needle's edge and the adjacent
+    haystack character are ASCII letters (`note` vs `Footnote`). Everywhere else
+    (CJK/Thai, digits, `_`, `.`, punctuation) it is plain substring: over-matching
+    costs a --force, under-matching destroys a comment.
+    """
+    pattern = re.escape(needle)
+    if "a" <= needle[0].lower() <= "z" and needle[0].isascii():
+        pattern = "(?<![A-Za-z])" + pattern
+    if "a" <= needle[-1].lower() <= "z" and needle[-1].isascii():
+        pattern += "(?![A-Za-z])"
+    return re.search(pattern, haystack) is not None
 
 
 def _quote_overlaps_paragraph(quoted: str, paragraph: str) -> bool:
@@ -66,7 +77,7 @@ def _quote_overlaps_paragraph(quoted: str, paragraph: str) -> bool:
     directions (a quote part inside the paragraph, or the paragraph, minus a
     legacy "> " prefix, inside a quote part). Over-matching only costs a
     --force; under-matching destroys a comment. The paragraph-inside-quote
-    direction requires word boundaries so `Note` doesn't match `Footnote`.
+    direction won't split an ASCII-letter run, so `note` doesn't match `Footnote`.
     """
     para = _squash_ws(paragraph)
     para_body = para[2:] if para.startswith("> ") else para
