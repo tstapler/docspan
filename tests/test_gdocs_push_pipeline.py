@@ -203,6 +203,21 @@ class DocModel:
             index = end
         return {"body": {"content": content}}
 
+    def _meta(self) -> List[Optional[Tuple[str, bool]]]:
+        """Per-character paragraph attributes (style, bullet), parallel to flat().
+
+        Every character of a paragraph carries its paragraph's attributes, so a
+        newline inserted mid-paragraph splits it into two paragraphs that both
+        keep them. Non-paragraph units carry None.
+        """
+        meta: List[Optional[Tuple[str, bool]]] = []
+        for unit in self.units:
+            if isinstance(unit, Para):
+                meta.extend([(unit.style, unit.bullet)] * (len(unit.text) + 1))
+            else:
+                meta.append(None)
+        return meta
+
     def end_index(self) -> int:
         content = self.doc()["body"]["content"]
         return content[-1]["endIndex"] if content else 1
@@ -225,6 +240,7 @@ class DocModel:
         makes a wrong trim show up as an index error rather than as silence.
         """
         flat, tables = self.flat()
+        meta = self._meta()
         next_table = max((ord(c) for c in tables), default=_FIRST_TABLE_UNIT - 1) + 1
 
         for request in requests:
@@ -233,11 +249,17 @@ class DocModel:
                 start, end = rng["startIndex"], rng["endIndex"]
                 _check_delete(flat, start, end)
                 flat = flat[:start - 1] + flat[end - 1:]
+                # UNVERIFIED against a live Doc: a deleted paragraph break leaves the
+                # surviving final newline's attributes, i.e. the second paragraph's.
+                meta = meta[:start - 1] + meta[end - 1:]
             elif "insertText" in request:
                 inner = request["insertText"]
                 index = inner["location"]["index"]
                 _check_insert(flat, index)
                 flat = flat[:index - 1] + inner["text"] + flat[index - 1:]
+                # Typed-in text lands in, and so takes the attributes of, the
+                # paragraph at the insert point (UNVERIFIED against a live Doc).
+                meta = meta[:index - 1] + [meta[index - 1]] * len(inner["text"]) + meta[index - 1:]
             elif "insertTable" in request:
                 inner = request["insertTable"]
                 index = inner["location"]["index"]
@@ -249,6 +271,10 @@ class DocModel:
                 # table." (InsertTableRequest reference) — that newline is a
                 # whole extra paragraph the caller never asked for.
                 flat = flat[:index - 1] + "\n" + char + flat[index - 1:]
+                # The new newline splits the paragraph at the insert point, so it
+                # inherits that paragraph's style and bullet (#190, UNVERIFIED
+                # against a live Doc); the table itself has none.
+                meta = meta[:index - 1] + [meta[index - 1], None] + meta[index - 1:]
             else:
                 # updateParagraphStyle / createParagraphBullets /
                 # deleteParagraphBullets / updateTextStyle move no indices, so
@@ -264,8 +290,9 @@ class DocModel:
                 for key in _STYLE_ONLY_KEYS:
                     if key in request:
                         _check_style_range(flat, key, request[key]["range"])
+                _apply_paragraph_attrs(flat, meta, request)
 
-        return DocModel(_units_from_flat(flat, tables))
+        return DocModel(_units_from_flat(flat, tables, meta))
 
 
 def _cell(text: str) -> dict:
@@ -348,15 +375,46 @@ def _check_delete(flat: str, start: int, end: int) -> None:
             )
 
 
-def _units_from_flat(flat: str, tables: Dict[str, List[List[str]]]) -> List[Unit]:
+def _apply_paragraph_attrs(
+    flat: str, meta: List[Optional[Tuple[str, bool]]], request: dict
+) -> None:
+    """Apply the bullet/style requests to every paragraph their range touches."""
+    for key in ("updateParagraphStyle", "createParagraphBullets", "deleteParagraphBullets"):
+        if key not in request:
+            continue
+        rng = request[key]["range"]
+        start, end = rng["startIndex"] - 1, rng["endIndex"] - 1
+        # Widen to whole paragraphs: attributes belong to the paragraph.
+        first = flat.rfind("\n", 0, start) + 1
+        last = flat.find("\n", max(end - 1, start))
+        stop = len(flat) if last == -1 else last + 1
+        for i in range(first, stop):
+            current = meta[i]
+            if current is None:
+                continue
+            style, bullet = current
+            if key == "updateParagraphStyle":
+                style = request[key]["paragraphStyle"].get("namedStyleType", style)
+            else:
+                bullet = key == "createParagraphBullets"
+            meta[i] = (style, bullet)
+
+
+def _units_from_flat(
+    flat: str,
+    tables: Dict[str, List[List[str]]],
+    meta: Optional[List[Optional[Tuple[str, bool]]]] = None,
+) -> List[Unit]:
     units: List[Unit] = []
     buffer: List[str] = []
-    for char in flat:
+    for position, char in enumerate(flat):
         kind = _unit_kind(char)
         if kind is None:
             buffer.append(char)
             if char == "\n":
-                units.append(Para("".join(buffer[:-1])))
+                attrs = meta[position] if meta is not None else None
+                style, bullet = attrs or ("NORMAL_TEXT", False)
+                units.append(Para("".join(buffer[:-1]), style=style, bullet=bullet))
                 buffer = []
             continue
         if buffer:  # pragma: no cover - a paragraph must end before a boundary
@@ -1389,6 +1447,119 @@ def test_replacing_two_tables_around_an_empty_paragraph_adds_no_blank() -> None:
     _requests, after = _projected_push(model, target)
     kinds = [u.text if isinstance(u, Para) else "TABLE" for u in after.units]
     assert kinds.count("") == 3, f"leading and between anchors plus terminal: {kinds}"
+
+
+# ── #206: the model now tracks bullets, so "no empty bullet" is checked, not inferred ──
+#
+# Docs API reference, InsertTableRequest (documents/request#inserttablerequest):
+# "A newline character will be inserted before the inserted table, therefore the
+# table start index will be at the specified location index + 1."
+# DocModel.apply mirrors that. Whether the inserted newline also inherits the
+# bullet of the paragraph it splits is NOT in the reference — it is the #190
+# claim and stays UNVERIFIED until run against a live Doc.
+
+_BULLET_LIST_BEFORE_TABLE = [
+    Para("Intro."), Para("Existing item.", bullet=True), Para(""),
+    Table([["Shape", "Example"], ["A", "one"]]), Para("Closing."), Para(""),
+]
+
+
+def _empty_bullets(model: DocModel) -> List[int]:
+    return [i for i, u in enumerate(model.units) if isinstance(u, Para) and u.bullet and u.text == ""]
+
+
+def test_the_model_puts_the_table_start_one_index_after_the_insert_location() -> None:
+    """Model-only: pins the simulator's mirror of the API sentence, not production."""
+    model = DocModel([Para("Intro."), Para("")])
+    after = model.apply([{"insertTable": {"location": {"index": 8}, "rows": 1, "columns": 1}}])
+    content = after.doc()["body"]["content"]
+    table = next(e for e in content if "table" in e)
+    assert table["startIndex"] == 9
+
+
+def test_the_model_carries_a_bullet_onto_the_newline_insert_table_adds() -> None:
+    """Model-only: pins the simulator's assumed inheritance, not production."""
+    model = DocModel([Para("Item.", bullet=True), Para("")])
+    after = model.apply([{"insertTable": {"location": {"index": 1}, "rows": 1, "columns": 1}}])
+    assert _empty_bullets(after) == [0], "split newline must inherit the bullet"
+
+
+def test_the_model_clears_a_bullet_and_resets_a_style_by_range() -> None:
+    model = DocModel([Para("Item.", style="HEADING_1", bullet=True), Para("")])
+    after = model.apply([
+        {"updateParagraphStyle": {
+            "range": {"startIndex": 1, "endIndex": 2},
+            "paragraphStyle": {"namedStyleType": "NORMAL_TEXT"}, "fields": "namedStyleType"}},
+        {"deleteParagraphBullets": {"range": {"startIndex": 1, "endIndex": 2}}},
+    ])
+    first = after.units[0]
+    assert isinstance(first, Para) and (first.style, first.bullet) == ("NORMAL_TEXT", False)
+
+
+def test_rewriting_a_table_into_a_bullet_list_leaves_no_empty_bullet() -> None:
+    model = DocModel(_TABLE_THEN_PARAGRAPH)
+    _requests, after = _projected_push(
+        model, _THREE_COLUMN_TABLE + _BULLETS + "A closing paragraph.\n"
+    )
+    assert _empty_bullets(after) == [], [(u.text, u.bullet) for u in after.units if isinstance(u, Para)]
+
+
+def test_withholding_the_bullet_reset_is_caught_by_the_model() -> None:
+    """Hand-built mutation: filter the reset out of the requests (production builder untouched)
+    and show the model then reports an empty bullet."""
+    model = DocModel(_TABLE_THEN_PARAGRAPH)
+    requests, _after = _projected_push(
+        model, _THREE_COLUMN_TABLE + _BULLETS + "A closing paragraph.\n"
+    )
+    table_at = next(i for i, r in enumerate(requests) if "insertTable" in r)
+    mutated = [
+        r for i, r in enumerate(requests)
+        if not (i > table_at and ("deleteParagraphBullets" in r or "updateParagraphStyle" in r)
+                and _starts_at(r, requests[table_at]["insertTable"]["location"]["index"]))
+    ]
+    assert len(mutated) < len(requests), "mutation removed nothing"
+    assert _empty_bullets(model.apply(mutated)) != []
+
+
+def test_the_anchor_delete_alone_removes_the_blank_before_a_rewritten_table() -> None:
+    """Only the anchor delete can remove the user's blank here: the table is the whole change."""
+    model = DocModel([
+        Para("Intro."), Para(""), Table([["a", "b"]]), Para("Tail."), Para(""),
+    ])
+    requests, after = _projected_push(
+        model, "Intro.\n\n| x | y | z |\n|---|---|---|\n| 1 | 2 | 3 |\n\nTail.\n"
+    )
+    deletes = _anchor_deletes(requests, model)
+    assert len(deletes) == 1, requests
+    assert deletes[0]["deleteContentRange"]["range"] == {"startIndex": 8, "endIndex": 9}
+    kinds = [u.text if isinstance(u, Para) else "TABLE" for u in after.units]
+    assert kinds == ["Intro.", "", "TABLE", "Tail.", ""], kinds
+
+
+def _starts_at(request: dict, index: int) -> bool:
+    key = "deleteParagraphBullets" if "deleteParagraphBullets" in request else "updateParagraphStyle"
+    return bool(request[key]["range"]["startIndex"] == index)
+
+
+# #206 item 4: a table after a non-empty paragraph keeps one blank before it,
+# because insertTable always writes its own newline and that newline cannot be
+# deleted afterwards (it anchors the table). This pins the accepted behaviour:
+# one blank, and no growth on later pushes.
+
+def test_a_table_after_a_paragraph_adds_one_blank_and_a_second_push_is_a_no_op() -> None:
+    model = DocModel([Para("Intro."), Para("Tail."), Para("")])
+    markdown = "Intro.\n\n" + _THREE_COLUMN_TABLE + "Tail.\n"
+    requests, after = _projected_push(model, markdown)
+    kinds = [u.text if isinstance(u, Para) else "TABLE" for u in after.units]
+    assert kinds.count("") == 2, kinds  # the new blank before the table, plus the terminal one
+
+    # The model leaves new cells empty (pass 2 fills them); fill them as pass 2 would.
+    for unit in after.units:
+        if isinstance(unit, Table):
+            unit.rows = [["Shape", "Example", "Scope"], ["A", "one", "Now"]]
+    again, after_again = _projected_push(after, markdown)
+    assert [r for r in again if "insertTable" in r or "deleteContentRange" in r] == []
+    assert after_again.units == after.units
 
 
 # ─────────────────────────────────────────────────────────────────────────────
