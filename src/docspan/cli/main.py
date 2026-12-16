@@ -36,6 +36,7 @@ from docspan.config import (
 )
 from docspan.core import (
     MappingState,
+    PullOutcome,
     PullPreview,
     SyncState,
     get_base_content,
@@ -863,12 +864,14 @@ def _sync_pull_step(
     state_dir: str,
     state_path: str,
     mappings: Optional[list] = None,
-) -> Literal["ok", "error", "needs-resolve"]:
+) -> Literal["ok", "error", "needs-resolve", "warning"]:
     """`sync`'s pull half: run a real pull and render it, like `pull` does.
 
     Returns "needs-resolve" when the merge left conflicts a push must not
-    run over, "error" on a pull failure, "ok" otherwise (including
-    no-remote-doc-yet, which is just skipped).
+    run over, "warning" when the pull wrote local content that a push must
+    not run over (e.g. an image pulled without its mermaid source), "error"
+    on a pull failure, "ok" otherwise (including no-remote-doc-yet, which
+    is just skipped).
     """
     if mapping.remote_id is None:
         console.print(f"[dim]Skipping {mapping.local} (no remote doc yet)[/dim]")
@@ -891,7 +894,7 @@ def _sync_pull_step(
             )
             return "needs-resolve"
         console.print("   [green]Merged cleanly.[/green]")
-        return "ok"
+        return _pull_warning_status(outcome)
     if outcome.action == "error":
         err_console.print(
             f"✗  {mapping.remote_id} → {mapping.local}: "
@@ -899,8 +902,22 @@ def _sync_pull_step(
         )
         return "error"
 
+    if outcome.result and outcome.result.status == "warning":
+        icon, style = _status_display("warning")
+        console.print(f"[{style}]{icon}[/{style}]  {mapping.remote_id} → {mapping.local}")
+        return _pull_warning_status(outcome)
     console.print(f"[green]✓[/green]  {mapping.remote_id} → {mapping.local} ({outcome.action})")
     return "ok"
+
+
+def _pull_warning_status(outcome: PullOutcome) -> Literal["ok", "warning"]:
+    """Print a pull warning's message and report "warning" so `sync` skips the push."""
+    if not (outcome.result and outcome.result.status == "warning"):
+        return "ok"
+    if outcome.result.message:
+        console.print(f"   [dim]{escape(outcome.result.message)}[/dim]")
+    console.print("   [yellow]Push skipped: review the pull warning above first.[/yellow]")
+    return "warning"
 
 
 @app.command()
@@ -957,7 +974,7 @@ def sync(
             if pull_status == "error":
                 had_error = True
                 continue
-            if pull_status == "needs-resolve":
+            if pull_status in ("needs-resolve", "warning"):
                 had_error = True
                 continue
 

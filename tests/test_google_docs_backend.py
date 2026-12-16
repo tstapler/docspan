@@ -1786,7 +1786,61 @@ class TestStructuralPullWarnsOnSourcelessImages:
 
         assert "![]()" in local.read_text(encoding="utf-8")
         assert result.status == "warning"
-        assert "1 image(s) with no source" in (result.message or "")
+        message = result.message or ""
+        assert "1 image(s) as `![]()`" in message
+        assert "kix.a" in message
+        assert "fence source may have been overwritten" in message
+        assert "git" in message and ".orig" in message
+        assert "blank it in the Doc" not in message
+
+    def test_inline_drawing_without_content_uri_does_not_warn(
+        self, tmp_path, make_backend: Callable[[], tuple[GoogleDocsBackend, MagicMock]]
+    ) -> None:  # type: ignore[no-untyped-def]
+        """Drawings never have a contentUri; they must not warn on every pull."""
+        backend, fake_client = make_backend()
+        doc = _tab_doc_with_sourceless_image()
+        embedded = doc["tabs"][0]["documentTab"]["inlineObjects"]["kix.a"][
+            "inlineObjectProperties"
+        ]["embeddedObject"]
+        embedded["embeddedDrawingProperties"] = {}
+        fake_client.get_document.return_value = doc
+
+        result = backend.pull("doc-1", str(tmp_path / "doc.md"), tab_id="t.0")
+
+        assert "no source" not in (result.message or "")
+        assert "![]()" not in (result.message or "")
+        assert result.status == "ok", result.message
+
+    def test_sectioned_pull_warns_and_names_the_section_file(
+        self, tmp_path, make_backend: Callable[[], tuple[GoogleDocsBackend, MagicMock]]
+    ) -> None:  # type: ignore[no-untyped-def]
+        backend, fake_client = make_backend()
+        heading = _with_real_indices([_heading_paragraph("Section 1", heading_id="h.section1")])[0]
+        content = [
+            heading,
+            {
+                "startIndex": heading["endIndex"],
+                "endIndex": heading["endIndex"] + 2,
+                "paragraph": {
+                        "paragraphStyle": {"namedStyleType": "NORMAL_TEXT"},
+                        "elements": [
+                            {"inlineObjectElement": {"inlineObjectId": "kix.a"}},
+                            {"textRun": {"content": "\n"}},
+                        ],
+                    }
+            },
+        ]
+        fake_client.get_document.return_value = {
+            "revisionId": "rev-s",
+            "body": {"content": content},
+            "inlineObjects": {"kix.a": {"inlineObjectProperties": {"embeddedObject": {}}}},
+        }
+
+        result = backend.pull_sectioned("doc-1", str(tmp_path / "doc"), split_level="HEADING_1")
+
+        assert result.status == "warning"
+        assert "01-section-1.md" in (result.message or "")
+        assert "kix.a" in (result.message or "")
 
 
 class TestPullStripsAppendixAndSurfacesDataUriWarnings:

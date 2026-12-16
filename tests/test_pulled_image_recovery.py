@@ -377,9 +377,22 @@ def test_structural_recovery_counts_images_left_with_no_source(tmp_path, monkeyp
 
 def test_structural_recovery_counts_sourceless_images_even_on_count_mismatch(tmp_path) -> None:
     markdown = "![]()\n"
-    image_nodes = [DocsImageNode(src="", alt=""), DocsImageNode(src="", alt="")]
+    image_nodes = [
+        DocsImageNode(src="", alt="", object_id="kix.a"),
+        DocsImageNode(src="https://docs.google.com/u2", alt=""),
+        DocsImageNode(src="", alt="", object_id="kix.b"),
+    ]
 
     result = recover_structural_mermaid_images(markdown, image_nodes, fetch=lambda url: None)
 
     assert result.markdown == markdown
     assert result.sourceless == 2
+    assert result.sourceless_ids == ["kix.a", "kix.b"]
+
+
+def test_structural_recovery_does_not_count_drawings_as_sourceless(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    result = recover_structural_mermaid_images(
+        "![]()\n", [DocsImageNode(src="", alt="", is_drawing=True)], fetch=lambda url: None
+    )
+    assert result.sourceless == 0

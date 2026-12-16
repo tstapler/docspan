@@ -1352,6 +1352,32 @@ class TestSync:
         assert "Merge conflicts" in result.output
         assert backend.push_calls == []
 
+    def test_pull_warning_is_shown_and_blocks_the_push(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        """A pull that wrote `![]()` over a mermaid fence must not be pushed over."""
+        local = tmp_path / "doc.md"
+        local.write_text("hello\n", encoding="utf-8")
+        cfg = _cfg_file(tmp_path)
+        mapping = _mapping(local=str(local))
+        backend = FakeBackend(remote_version="v2")
+        outcome = PullOutcome(
+            local_path=str(local),
+            action="fast-forward",
+            result=PullResult(
+                status="warning", doc_id="doc-123", local_path=str(local),
+                message="pulled 1 image(s) as `![]()` (Doc image id: kix.a)",
+            ),
+        )
+        with patch("docspan.cli.main.load_config", return_value=_config(mapping)), \
+             patch("docspan.cli.main._get_backend", return_value=backend), \
+             patch("docspan.cli.main.orchestrate_pull", return_value=outcome), \
+             patch("docspan.cli.main.save_config"):
+            result = runner.invoke(app, ["sync", "--config", cfg])
+        assert result.exit_code == 1
+        assert "kix.a" in result.output
+        assert "Push skipped" in result.output
+        assert "✓" not in result.output
+        assert backend.push_calls == []
+
     def test_pull_only_mapping_never_pushed(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         local = tmp_path / "doc.md"
         cfg = _cfg_file(tmp_path)

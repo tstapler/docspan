@@ -25,7 +25,7 @@ import hashlib
 import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Match, Optional
 
 import requests
@@ -59,6 +59,30 @@ class ImageRecoveryResult:
     base64_deflated: int
     # Images written as `![]()`: no URL and no bytes, so no tier can ever restore them.
     sourceless: int = 0
+    # Doc inlineObjectIds of the sourceless images (for naming them in warnings).
+    sourceless_ids: List[str] = field(default_factory=list)
+
+
+def _is_sourceless(node: DocsImageNode) -> bool:
+    return not node.src and not node.is_drawing
+
+
+def describe_sourceless(count: int, ids: List[str], where: str = "") -> Optional[str]:
+    """Warning for images pulled as `![]()`; None when there are none.
+
+    The push plan for such a file has no image requests, so the Doc is not
+    blanked -- the possible loss is a local mermaid fence this pull overwrote.
+    """
+    if not count:
+        return None
+    named = ", ".join(ids) if ids else "unknown id"
+    return (
+        f"⚠ pulled {count} image(s) as `![]()`{where} (Doc image id: {named}): the Doc gave no "
+        "contentUri, so if one was a mermaid diagram it could not be restored from the sidecar "
+        "or appendix, and its local fence source may have been overwritten. If so, restore the "
+        "fence from git (`git diff`/`git checkout -- <file>`) or the `.orig` backup before "
+        "editing further"
+    )
 
 
 def recover_pulled_images(
@@ -220,7 +244,10 @@ def recover_structural_mermaid_images(
             markdown=markdown_content,
             mermaid_restored=0,
             base64_deflated=0,
-            sourceless=sum(1 for node in image_nodes if not node.src),
+            sourceless=sum(1 for node in image_nodes if _is_sourceless(node)),
+            sourceless_ids=[
+                node.object_id or "<unknown>" for node in image_nodes if _is_sourceless(node)
+            ],
         )
 
     unique_urls = list({node.src for node in image_nodes if node.src})
@@ -233,6 +260,7 @@ def recover_structural_mermaid_images(
     mermaid_restored = 0
     unmatched = 0
     sourceless = 0
+    sourceless_ids: List[str] = []
     pieces: List[str] = []
     cursor = 0
     for match, node in zip(matches, image_nodes):
@@ -256,8 +284,9 @@ def recover_structural_mermaid_images(
                 node.object_id or "<unknown>",
                 "" if png_bytes is not None else " (image bytes unavailable)",
             )
-            if not node.src:
+            if _is_sourceless(node):
                 sourceless += 1
+                sourceless_ids.append(node.object_id or "<unknown>")
             pieces.append(f"![{alt}]({node.src})")
         cursor = match.end()
     pieces.append(markdown_content[cursor:])
@@ -274,4 +303,5 @@ def recover_structural_mermaid_images(
         mermaid_restored=mermaid_restored,
         base64_deflated=0,
         sourceless=sourceless,
+        sourceless_ids=sourceless_ids,
     )

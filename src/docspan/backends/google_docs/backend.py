@@ -75,6 +75,7 @@ from docspan.backends.google_docs.projection import (
     project,
 )
 from docspan.backends.google_docs.pulled_image_recovery import (
+    describe_sourceless,
     recover_pulled_images,
     recover_structural_mermaid_images,
 )
@@ -1511,13 +1512,9 @@ class GoogleDocsBackend(Backend):
                         appendix_entries=appendix_entries or None,
                     )
                     markdown_content = image_recovery.markdown
-                    if image_recovery.sourceless:
-                        sourceless_note = (
-                            f"⚠ pulled {image_recovery.sourceless} image(s) with no source as "
-                            "`![]()` -- the Doc gave no contentUri, so a mermaid diagram there "
-                            "cannot be restored from the sidecar or appendix, and pushing this "
-                            "file would blank it in the Doc"
-                        )
+                    sourceless_note = describe_sourceless(
+                        image_recovery.sourceless, image_recovery.sourceless_ids
+                    )
 
                 # NOT calling _recover_checkbox_state here, deliberately.
                 # Investigated and reverted: even gated to single-tab docs
@@ -1758,6 +1755,7 @@ class GoogleDocsBackend(Backend):
                 tempfile.mkdtemp(dir=str(tmp_parent), prefix=f".{target_dir.name}.", suffix=".tmp")
             )
             section_data_uris: List[str] = []
+            sourceless_notes: List[str] = []
             reverse_warnings: List[str] = []
             reverse_cache: dict = {}
             try:
@@ -1770,12 +1768,20 @@ class GoogleDocsBackend(Backend):
                         n for n in section.nodes if isinstance(n, DocsImageNode)
                     ]
                     if section_image_nodes:
-                        content = recover_structural_mermaid_images(
+                        section_recovery = recover_structural_mermaid_images(
                             content,
                             section_image_nodes,
                             markdown_path=str(sidecar_dir / filename),
                             appendix_entries=appendix_entries or None,
-                        ).markdown
+                        )
+                        content = section_recovery.markdown
+                        section_note = describe_sourceless(
+                            section_recovery.sourceless,
+                            section_recovery.sourceless_ids,
+                            where=f" in {filename}",
+                        )
+                        if section_note:
+                            sourceless_notes.append(section_note)
                     link_reverser = self._pull_link_reverser(
                         kwargs, str(sidecar_dir / filename), cache=reverse_cache
                     )
@@ -1824,6 +1830,7 @@ class GoogleDocsBackend(Backend):
                     f"⚠ {residue_note}" if residue_note else None,
                     self._render_unreadable_links(parser.unreadable_links),
                     data_uri_note,
+                    *sourceless_notes,
                     *(f"⚠ {w}" for w in reverse_warnings),
                 )
                 if message
