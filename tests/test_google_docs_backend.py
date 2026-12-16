@@ -461,6 +461,96 @@ class TestPushHighRiskGate:
         # the literal text rather than layering on top of it.
         assert not any("[ ] Whatsapp group" in json.dumps(r) for r in requests)
 
+    def test_push_does_not_block_on_style_upgrade_alone_when_no_comment_is_anchored(
+        self, tmp_path, make_backend: Callable[[], tuple[GoogleDocsBackend, MagicMock]]
+    ) -> None:  # type: ignore[no-untyped-def]
+        """Issue #183: a legacy literal "> " blockquote with no comment
+        anchored to it has nothing to lose, so the one-time style upgrade
+        must write instead of demanding --force."""
+        backend, fake_client = make_backend()
+        fake_client.get_document.return_value = _legacy_blockquote_doc()
+        fake_client.list_comments.return_value = []
+
+        local = tmp_path / "doc.md"
+        local.write_text("> A note\n", encoding="utf-8")
+
+        preview = backend.preview_push(str(local), "doc-1")
+        assert [hr.reasons for hr in preview.high_risk] == [["style_upgrade"]]
+
+        result = backend.push(str(local), "doc-1", force=False)
+
+        assert result.status == "ok", result.message
+        fake_client.batch_update.assert_called_once()
+
+    def test_push_still_blocks_style_upgrade_paragraph_with_an_anchored_comment(
+        self, tmp_path, make_backend: Callable[[], tuple[GoogleDocsBackend, MagicMock]]
+    ) -> None:  # type: ignore[no-untyped-def]
+        backend, fake_client = make_backend()
+        fake_client.get_document.return_value = _legacy_blockquote_doc()
+        fake_client.list_comments.return_value = [
+            {"id": "c1", "quotedFileContent": {"value": "A note"}, "author": {"displayName": "R"}}
+        ]
+
+        local = tmp_path / "doc.md"
+        local.write_text("> A note\n", encoding="utf-8")
+
+        result = backend.push(str(local), "doc-1", force=False)
+
+        assert result.status == "blocked"
+        assert "COMMENT AT RISK" in (result.message or "")
+        fake_client.batch_update.assert_not_called()
+
+    def test_push_blocks_when_style_upgrade_is_mixed_with_another_blocking_reason(
+        self, tmp_path, make_backend: Callable[[], tuple[GoogleDocsBackend, MagicMock]]
+    ) -> None:  # type: ignore[no-untyped-def]
+        """A comment on a different, rewritten paragraph still blocks even
+        though the blockquote's own style_upgrade does not."""
+        backend, fake_client = make_backend()
+        doc = _legacy_blockquote_doc()
+        doc["body"]["content"].append(
+            {
+                "startIndex": 10,
+                "endIndex": 22,
+                "paragraph": {
+                    "paragraphStyle": {"namedStyleType": "NORMAL_TEXT"},
+                    "elements": [{"textRun": {"content": "Old text\n"}}],
+                },
+            }
+        )
+        fake_client.get_document.return_value = doc
+        fake_client.list_comments.return_value = [
+            {"id": "c1", "quotedFileContent": {"value": "Old text"}, "author": {"displayName": "R"}}
+        ]
+
+        local = tmp_path / "doc.md"
+        local.write_text("> A note\n\nNew text\n", encoding="utf-8")
+
+        result = backend.push(str(local), "doc-1", force=False)
+
+        assert result.status == "blocked"
+        assert "Old text" in (result.message or "")
+        fake_client.batch_update.assert_not_called()
+
+
+def _legacy_blockquote_doc() -> dict:
+    """A paragraph pushed by an older docspan as literal "> " text, with no
+    native blockquote styling."""
+    return {
+        "revisionId": "rev-legacy",
+        "body": {
+            "content": [
+                {
+                    "startIndex": 1,
+                    "endIndex": 10,
+                    "paragraph": {
+                        "paragraphStyle": {"namedStyleType": "NORMAL_TEXT"},
+                        "elements": [{"textRun": {"content": "> A note\n"}}],
+                    },
+                }
+            ]
+        },
+    }
+
 
 # ─────────────────────────────────────────────────────────────────────────────
 # preview_push() cross-tab dry-run parity with push()

@@ -65,6 +65,27 @@ class TestListComments:
         assert len(comments) == 1
         assert comments[0]["id"] == "c1"
 
+    def test_list_comments_paginates_past_the_first_page(
+        self, make_client: Callable[[], GoogleDocsClient]
+    ) -> None:
+        client = make_client()
+        execute_mock = client.drive_service.comments.return_value.list.return_value.execute
+        page1 = [{"id": f"c{i}", "resolved": False} for i in range(20)]
+        page2 = [
+            {"id": "anchored", "quotedFileContent": {"value": "A note"}, "resolved": False},
+            {"id": "done", "resolved": True},
+        ]
+        execute_mock.side_effect = [
+            {"comments": page1, "nextPageToken": "tok2"},
+            {"comments": page2},
+        ]
+
+        comments = client.list_comments("doc-1")
+
+        assert [c["id"] for c in comments] == [f"c{i}" for i in range(20)] + ["anchored"]
+        list_mock = client.drive_service.comments.return_value.list
+        assert [c.kwargs["pageToken"] for c in list_mock.call_args_list] == [None, "tok2"]
+
     def test_list_comments_returns_open_comment_for_scratch_doc(
         self, make_client: Callable[[], GoogleDocsClient]
     ) -> None:
@@ -240,6 +261,19 @@ def test_find_high_risk_paragraphs_combines_both_reasons_when_paragraph_has_open
     assert len(result) == 1
     assert set(result[0].reasons) == {"comment", "native_glyph"}
     assert result[0].comments == [AtRiskComment(id="c1", quoted_text="group", author="Bekah")]
+
+
+def test_find_high_risk_paragraphs_matches_comment_quote_ignoring_whitespace_runs() -> None:
+    """A quote with doubled spaces still anchors to a legacy '> ' paragraph."""
+    entries = [
+        DiffEntry(kind="remove", current_text="> alpha beta", target_text="", style="NORMAL_TEXT")
+    ]
+    comments = [{"id": "c1", "quotedFileContent": {"value": "alpha  beta"}, "author": {"displayName": "Bekah"}}]
+
+    result = find_high_risk_paragraphs(entries, comments)
+
+    assert len(result) == 1
+    assert result[0].reasons == ["comment"]
 
 
 def test_find_high_risk_paragraphs_only_considers_remove_and_change_kinds() -> None:
@@ -961,3 +995,43 @@ def test_unresolved_anchor_and_unresolvable_relative_link_not_flagged() -> None:
         [_spanned(TextSpan("a"))], [_spanned(TextSpan("a", link="other.md"))]
     )
     assert entries == [] and unchanged == 1
+
+
+def _upgrade_entry(text: str = "A note") -> DiffEntry:
+    return DiffEntry(
+        kind="change", current_text=f"> {text}", target_text=text, style="NORMAL_TEXT"
+    )
+
+
+@pytest.mark.parametrize(
+    "quoted",
+    [
+        "first paragraph\nA note",  # quote spans paragraphs, ends in the blockquote
+        "A note\nnext paragraph",  # quote starts in the blockquote
+        "A note &amp; more",  # HTML-escaped text; unescapes to contain "A note"
+        "> A note",
+    ],
+)
+def test_find_high_risk_paragraphs_should_TreatOverlappingQuoteAsAnchored(quoted: str) -> None:
+    comments = [{"id": "c1", "quotedFileContent": {"value": quoted}}]
+
+    result = find_high_risk_paragraphs([_upgrade_entry()], comments)
+
+    assert [hr.reasons for hr in result] == [["comment", "style_upgrade"]]
+
+
+def test_find_high_risk_paragraphs_should_MatchEscapedParagraphText() -> None:
+    entry = _upgrade_entry("Fish & chips")
+    comments = [{"id": "c1", "quotedFileContent": {"value": "Fish &amp; chips"}}]
+
+    result = find_high_risk_paragraphs([entry], comments)
+
+    assert [hr.reasons for hr in result] == [["comment", "style_upgrade"]]
+
+
+def test_find_high_risk_paragraphs_should_IgnoreQuoteOnUnrelatedParagraphs() -> None:
+    comments = [{"id": "c1", "quotedFileContent": {"value": "elsewhere\nanother place"}}]
+
+    result = find_high_risk_paragraphs([_upgrade_entry()], comments)
+
+    assert [hr.reasons for hr in result] == [["style_upgrade"]]
