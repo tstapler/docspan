@@ -1773,27 +1773,59 @@ def _tab_doc_with_sourceless_image() -> dict:
 
 
 class TestStructuralPullWarnsOnSourcelessImages:
-    def test_tab_scoped_pull_warns_when_an_image_has_no_source(
+    _FENCE = "```mermaid\ngraph TD\n  A-->B\n```\n"
+
+    def test_pull_warns_and_backs_up_when_a_local_fence_is_replaced(
         self, tmp_path, make_backend: Callable[[], tuple[GoogleDocsBackend, MagicMock]]
     ) -> None:  # type: ignore[no-untyped-def]
-        """#155: `![]()` can overwrite a mermaid fence through the merge, and
-        a log line alone let `docspan pull` report success."""
+        """#155: `![]()` replacing a mermaid fence is the real loss; the warning
+        names the image and the backup, which holds the pre-pull file."""
         backend, fake_client = make_backend()
         fake_client.get_document.return_value = _tab_doc_with_sourceless_image()
-
         local = tmp_path / "doc.md"
+        local.write_text(self._FENCE, encoding="utf-8")
+
         result = backend.pull("doc-1", str(local), tab_id="t.0")
 
         assert "![]()" in local.read_text(encoding="utf-8")
         assert result.status == "warning"
+        assert result.lost_local_content is True
         message = result.message or ""
-        assert "1 image(s) as `![]()`" in message
         assert "kix.a" in message
-        assert "fence source may have been overwritten" in message
-        assert "git" in message and ".orig" in message
-        assert "blank it in the Doc" not in message
-        assert "`.orig` backup if present" in message
-        assert result.blocks_push is True
+        assert "mermaid fence source there was replaced" in message
+        assert f"{local}.orig" in message
+        assert (tmp_path / "doc.md.orig").read_text(encoding="utf-8") == self._FENCE
+
+    def test_older_orig_is_kept_and_the_new_backup_is_timestamped(
+        self, tmp_path, make_backend: Callable[[], tuple[GoogleDocsBackend, MagicMock]]
+    ) -> None:  # type: ignore[no-untyped-def]
+        backend, fake_client = make_backend()
+        fake_client.get_document.return_value = _tab_doc_with_sourceless_image()
+        local = tmp_path / "doc.md"
+        local.write_text(self._FENCE, encoding="utf-8")
+        (tmp_path / "doc.md.orig").write_text("older unresolved\n", encoding="utf-8")
+
+        result = backend.pull("doc-1", str(local), tab_id="t.0")
+
+        assert (tmp_path / "doc.md.orig").read_text(encoding="utf-8") == "older unresolved\n"
+        backups = [p for p in tmp_path.glob("doc.md.orig.*")]
+        assert len(backups) == 1
+        assert backups[0].read_text(encoding="utf-8") == self._FENCE
+        assert str(backups[0]) in (result.message or "")
+
+    def test_no_contenturi_image_without_a_local_fence_does_not_warn(
+        self, tmp_path, make_backend: Callable[[], tuple[GoogleDocsBackend, MagicMock]]
+    ) -> None:  # type: ignore[no-untyped-def]
+        backend, fake_client = make_backend()
+        fake_client.get_document.return_value = _tab_doc_with_sourceless_image()
+        local = tmp_path / "doc.md"
+        local.write_text("just prose\n", encoding="utf-8")
+
+        result = backend.pull("doc-1", str(local), tab_id="t.0")
+
+        assert result.status == "ok", result.message
+        assert result.lost_local_content is False
+        assert not list(tmp_path.glob("*.orig*"))
 
     def test_inline_drawing_without_content_uri_does_not_warn(
         self, tmp_path, make_backend: Callable[[], tuple[GoogleDocsBackend, MagicMock]]
@@ -1807,7 +1839,9 @@ class TestStructuralPullWarnsOnSourcelessImages:
         embedded["embeddedDrawingProperties"] = {}
         fake_client.get_document.return_value = doc
 
-        result = backend.pull("doc-1", str(tmp_path / "doc.md"), tab_id="t.0")
+        local = tmp_path / "doc.md"
+        local.write_text(self._FENCE, encoding="utf-8")
+        result = backend.pull("doc-1", str(local), tab_id="t.0")
 
         assert "no source" not in (result.message or "")
         assert "![]()" not in (result.message or "")
@@ -1838,11 +1872,14 @@ class TestStructuralPullWarnsOnSourcelessImages:
             "inlineObjects": {"kix.a": {"inlineObjectProperties": {"embeddedObject": {}}}},
         }
 
+        (tmp_path / "doc").mkdir()
+        (tmp_path / "doc" / "01-section-1.md").write_text(self._FENCE, encoding="utf-8")
+
         result = backend.pull_sectioned("doc-1", str(tmp_path / "doc"), split_level="HEADING_1")
 
         assert result.status == "warning"
         assert "01-section-1.md" in (result.message or "")
-        assert result.blocks_push is True
+        assert result.lost_local_content is True
         assert "kix.a" in (result.message or "")
 
 

@@ -868,10 +868,10 @@ def _sync_pull_step(
     """`sync`'s pull half: run a real pull and render it, like `pull` does.
 
     Returns "needs-resolve" when the merge left conflicts a push must not
-    run over, "warning" when the pull wrote local content that a push must
-    not run over (e.g. an image pulled without its mermaid source), "error"
-    on a pull failure, "ok" otherwise (including no-remote-doc-yet, which
-    is just skipped).
+    run over, "warning" when the pull replaced local content (a mermaid
+    fence) -- the caller still pushes but exits non-zero -- "error" on a
+    pull failure, "ok" otherwise (including no-remote-doc-yet, which is
+    just skipped).
     """
     if mapping.remote_id is None:
         console.print(f"[dim]Skipping {mapping.local} (no remote doc yet)[/dim]")
@@ -912,16 +912,13 @@ def _sync_pull_step(
 
 
 def _pull_warning_status(outcome: PullOutcome) -> Literal["ok", "warning"]:
-    """Print a pull warning's message; "warning" (skip the push) only if it blocks pushing."""
+    """Print a pull warning's message; "warning" when the pull lost local content."""
     result = outcome.result
     if not (result and result.status == "warning"):
         return "ok"
     if result.message:
         console.print(f"   [dim]{escape(result.message)}[/dim]")
-    if not result.blocks_push:
-        return "ok"
-    console.print("   [yellow]Push skipped: review the pull warning above first.[/yellow]")
-    return "warning"
+    return "warning" if result.lost_local_content else "ok"
 
 
 @app.command()
@@ -978,9 +975,11 @@ def sync(
             if pull_status == "error":
                 had_error = True
                 continue
-            if pull_status in ("needs-resolve", "warning"):
+            if pull_status == "needs-resolve":
                 had_error = True
                 continue
+            if pull_status == "warning":
+                had_error = True
 
         if mapping.direction == "pull":
             continue

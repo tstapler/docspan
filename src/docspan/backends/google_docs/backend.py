@@ -75,7 +75,9 @@ from docspan.backends.google_docs.projection import (
     project,
 )
 from docspan.backends.google_docs.pulled_image_recovery import (
-    describe_sourceless,
+    backup_pre_pull,
+    describe_lost_fence,
+    fence_replaced_by_empty_image,
     recover_pulled_images,
     recover_structural_mermaid_images,
 )
@@ -101,6 +103,13 @@ if TYPE_CHECKING:
     from docspan.config import GoogleDocsConfig, MarkgateConfig
 
 logger = logging.getLogger(__name__)
+
+
+def _read_if_exists(path: str) -> str:
+    try:
+        return pathlib.Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
 
 
 class GoogleDocsBackend(Backend):
@@ -1512,9 +1521,15 @@ class GoogleDocsBackend(Backend):
                         appendix_entries=appendix_entries or None,
                     )
                     markdown_content = image_recovery.markdown
-                    sourceless_note = describe_sourceless(
-                        image_recovery.sourceless, image_recovery.sourceless_ids
-                    )
+                    if image_recovery.sourceless:
+                        pre_path = sidecar_path or local_path
+                        pre_content = _read_if_exists(pre_path)
+                        if fence_replaced_by_empty_image(pre_content, markdown_content):
+                            sourceless_note = describe_lost_fence(
+                                image_recovery.sourceless_ids,
+                                pre_path,
+                                backup_pre_pull(pre_path, pre_content),
+                            )
 
                 # NOT calling _recover_checkbox_state here, deliberately.
                 # Investigated and reverted: even gated to single-tab docs
@@ -1572,7 +1587,7 @@ class GoogleDocsBackend(Backend):
                         doc_id=doc_id,
                         local_path=local_path,
                         message="\n".join(messages),
-                        blocks_push=sourceless_note is not None,
+                        lost_local_content=sourceless_note is not None,
                     )
                 return PullResult(status="ok", doc_id=doc_id, local_path=local_path)
 
@@ -1776,13 +1791,14 @@ class GoogleDocsBackend(Backend):
                             appendix_entries=appendix_entries or None,
                         )
                         content = section_recovery.markdown
-                        section_note = describe_sourceless(
-                            section_recovery.sourceless,
-                            section_recovery.sourceless_ids,
-                            where=f" in {filename}",
-                        )
-                        if section_note:
-                            sourceless_notes.append(section_note)
+                        if section_recovery.sourceless and fence_replaced_by_empty_image(
+                            _read_if_exists(str(target_dir / filename)), content
+                        ):
+                            sourceless_notes.append(
+                                describe_lost_fence(
+                                    section_recovery.sourceless_ids, str(target_dir / filename), None
+                                )
+                            )
                     link_reverser = self._pull_link_reverser(
                         kwargs, str(sidecar_dir / filename), cache=reverse_cache
                     )
@@ -1842,7 +1858,7 @@ class GoogleDocsBackend(Backend):
                     doc_id=doc_id,
                     local_path=local_dir,
                     message="\n".join(messages),
-                    blocks_push=bool(sourceless_notes),
+                    lost_local_content=bool(sourceless_notes),
                 )
             return PullResult(status="ok", doc_id=doc_id, local_path=local_dir)
         except TabNotFoundError as exc:

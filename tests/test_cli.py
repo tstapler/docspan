@@ -1352,8 +1352,8 @@ class TestSync:
         assert "Merge conflicts" in result.output
         assert backend.push_calls == []
 
-    def test_pull_warning_is_shown_and_blocks_the_push(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
-        """A pull that wrote `![]()` over a mermaid fence must not be pushed over."""
+    def test_lost_fence_warning_is_shown_exits_1_but_still_pushes(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        """A pull that replaced a fence warns loudly (exit 1); state and push proceed."""
         local = tmp_path / "doc.md"
         local.write_text("hello\n", encoding="utf-8")
         cfg = _cfg_file(tmp_path)
@@ -1365,7 +1365,7 @@ class TestSync:
             result=PullResult(
                 status="warning", doc_id="doc-123", local_path=str(local),
                 message="pulled 1 image(s) as `![]()` (Doc image id: kix.a)",
-                blocks_push=True,
+                lost_local_content=True,
             ),
         )
         with patch("docspan.cli.main.load_config", return_value=_config(mapping)), \
@@ -1375,11 +1375,9 @@ class TestSync:
             result = runner.invoke(app, ["sync", "--config", cfg])
         assert result.exit_code == 1
         assert "kix.a" in result.output
-        assert "Push skipped" in result.output
-        assert "✓" not in result.output
-        assert backend.push_calls == []
+        assert len(backend.push_calls) == 1
 
-    def test_non_blocking_pull_warning_prints_but_still_pushes(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    def test_other_pull_warning_prints_and_exits_zero(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         local = tmp_path / "doc.md"
         local.write_text("hello\n", encoding="utf-8")
         cfg = _cfg_file(tmp_path)
@@ -1398,10 +1396,10 @@ class TestSync:
              patch("docspan.cli.main.save_config"):
             result = runner.invoke(app, ["sync", "--config", cfg])
         assert "unreadable link somewhere" in result.output
-        assert "Push skipped" not in result.output
+        assert result.exit_code == 0
         assert len(backend.push_calls) == 1
 
-    def test_blocking_warning_is_shown_when_merge_has_conflicts(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    def test_lost_fence_warning_is_shown_when_merge_has_conflicts(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         local = tmp_path / "doc.md"
         local.write_text("x\n", encoding="utf-8")
         cfg = _cfg_file(tmp_path)
@@ -1410,7 +1408,7 @@ class TestSync:
             local_path=str(local), action="merged", has_conflicts=True, conflict_count=1,
             result=PullResult(
                 status="warning", doc_id="doc-123", local_path=str(local),
-                message="sourceless kix.z", blocks_push=True,
+                message="sourceless kix.z", lost_local_content=True,
             ),
         )
         with patch("docspan.cli.main.load_config", return_value=_config(_mapping(local=str(local)))), \
@@ -1422,9 +1420,9 @@ class TestSync:
         assert "sourceless kix.z" in result.output
         assert backend.push_calls == []
 
-    def test_sourceless_pull_keeps_blocking_the_push_across_three_syncs(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
-        """The guard must persist: state is not advanced by a blocking pull, so
-        every later sync re-pulls and re-warns instead of seeing 'up to date'."""
+    def test_lost_fence_warns_once_then_restored_fence_sticks(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        """State is recorded as usual: the next sync does not re-pull or re-clobber
+        the restored fence, and nothing stays blocked."""
         local = tmp_path / "doc.md"
         fence = "```mermaid\ngraph TD\n  A-->B\n```\n"
         local.write_text(fence, encoding="utf-8")
@@ -1439,13 +1437,15 @@ class TestSync:
 
         class SourcelessBackend(FakeBackend):
             name = "fake"
+            pulls: int = 0
 
             def pull(self, doc_id: str, local_path: str, **kwargs) -> PullResult:  # type: ignore[no-untyped-def]
+                self.pulls += 1
                 with open(local_path, "w", encoding="utf-8") as fh:
                     fh.write("![]()\n")
                 return PullResult(
                     status="warning", doc_id=doc_id, local_path=local_path,
-                    message="sourceless kix.a", blocks_push=True,
+                    message="sourceless kix.a", lost_local_content=True,
                 )
 
         backend = SourcelessBackend(remote_version="v2")
@@ -1453,11 +1453,16 @@ class TestSync:
              patch("docspan.cli.main._get_backend", return_value=backend), \
              patch("docspan.cli.main._load_state", return_value=state), \
              patch("docspan.cli.main.save_config"):
-            for _ in range(3):
-                result = runner.invoke(app, ["sync", "--config", cfg])
-                assert result.exit_code == 1, result.output
-                assert "sourceless kix.a" in result.output
-                assert backend.push_calls == []
+            first = runner.invoke(app, ["sync", "--config", cfg])
+            assert first.exit_code == 1, first.output
+            assert "sourceless kix.a" in first.output
+            assert backend.pulls == 1
+            local.write_text(fence, encoding="utf-8")  # user restores the fence
+            second = runner.invoke(app, ["sync", "--config", cfg])
+        assert second.exit_code == 0, second.output
+        assert backend.pulls == 1
+        assert local.read_text(encoding="utf-8") == fence
+        assert len(backend.push_calls) == 2
 
     def test_pull_only_mapping_never_pushed(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         local = tmp_path / "doc.md"
