@@ -9,7 +9,7 @@ import pathlib
 import re
 import shutil
 import tempfile
-from typing import TYPE_CHECKING, Any, List, Literal, Optional, Sequence, Tuple, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Sequence, Tuple, Union
 
 from googleapiclient.errors import HttpError
 
@@ -1776,7 +1776,7 @@ class GoogleDocsBackend(Backend):
                 tempfile.mkdtemp(dir=str(tmp_parent), prefix=f".{target_dir.name}.", suffix=".tmp")
             )
             section_data_uris: List[str] = []
-            sourceless_notes: List[str] = []
+            sourceless_by_section: Dict[str, List[str]] = {}
             reverse_warnings: List[str] = []
             reverse_cache: dict = {}
             try:
@@ -1796,15 +1796,8 @@ class GoogleDocsBackend(Backend):
                             appendix_entries=appendix_entries or None,
                         )
                         content = section_recovery.markdown
-                        pre_section = str(sidecar_dir / filename)
-                        if section_recovery.sourceless and fence_replaced_by_empty_image(
-                            read_exact(pre_section), content
-                        ):
-                            sourceless_notes.append(
-                                describe_lost_fence(
-                                    section_recovery.sourceless_ids, pre_section, None, False
-                                )
-                            )
+                        if section_recovery.sourceless_ids:
+                            sourceless_by_section[filename] = section_recovery.sourceless_ids
                     link_reverser = self._pull_link_reverser(
                         kwargs, str(sidecar_dir / filename), cache=reverse_cache
                     )
@@ -1853,7 +1846,6 @@ class GoogleDocsBackend(Backend):
                     f"⚠ {residue_note}" if residue_note else None,
                     self._render_unreadable_links(parser.unreadable_links),
                     data_uri_note,
-                    *sourceless_notes,
                     *(f"⚠ {w}" for w in reverse_warnings),
                 )
                 if message
@@ -1864,9 +1856,14 @@ class GoogleDocsBackend(Backend):
                     doc_id=doc_id,
                     local_path=local_dir,
                     message="\n".join(messages),
-                    lost_local_content=bool(sourceless_notes),
+                    sourceless_by_section=sourceless_by_section,
                 )
-            return PullResult(status="ok", doc_id=doc_id, local_path=local_dir)
+            return PullResult(
+                status="ok",
+                doc_id=doc_id,
+                local_path=local_dir,
+                sourceless_by_section=sourceless_by_section,
+            )
         except TabNotFoundError as exc:
             return PullResult(status="error", doc_id=doc_id, local_path=local_dir, message=str(exc))
         except SectionSplitError as exc:

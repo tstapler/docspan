@@ -46,6 +46,7 @@ class FakeBackend(Backend):
     pull_sectioned_calls: list = field(default_factory=list)
     # filename -> content, written into the temp dir by pull_sectioned()
     section_files: dict = field(default_factory=dict)
+    sourceless_by_section: dict = field(default_factory=dict)
 
     def push(self, local_path: str, doc_id: str, **kwargs: object) -> PushResult:
         self.pushed.append((local_path, doc_id))
@@ -82,7 +83,10 @@ class FakeBackend(Backend):
             for filename, content in self.section_files.items():
                 with open(os.path.join(local_dir, filename), "w", encoding="utf-8") as fh:
                     fh.write(content)
-        return PullResult(status=self.pull_status, doc_id=doc_id, local_path=local_dir)  # type: ignore[arg-type]
+        return PullResult(  # type: ignore[arg-type]
+            status=self.pull_status, doc_id=doc_id, local_path=local_dir,
+            sourceless_by_section=self.sourceless_by_section,
+        )
 
     def get_remote_version(self, doc_id: str) -> str:
         return self.remote_version
@@ -425,6 +429,19 @@ class TestOrchestratePull:
         assert "kix.a" in (outcome.result.message or "")
         assert (tmp_path / "doc.md.orig").read_text(encoding="utf-8") == local_content
 
+    def test_conflict_in_one_fence_suppresses_the_warning_even_if_another_is_replaced(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        f1, f2 = "```mermaid\nA-->B\n```", "```mermaid\nC-->D\n```"
+        base = f"{f1}\n\nmiddle\n\n{f2}\n"
+        local = tmp_path / "doc.md"
+        local.write_text(f"```mermaid\nA-->X\n```\n\nmiddle\n\n{f2}\n", encoding="utf-8")
+        state, state_path = _synced_state(tmp_path, str(local), base, remote_version="v1")
+        backend = self._sourceless_backend("![]()\n\nmiddle\n\n![]()\n")
+
+        outcome = orchestrate_pull(_mapping(str(local)), backend, state, str(tmp_path), state_path)
+
+        assert outcome.has_conflicts
+        assert outcome.result is not None and not outcome.result.lost_local_content
+
     def test_merge_conflict_does_not_claim_a_lost_fence(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         base = "```mermaid\ngraph TD\n  A-->B\n```\n"
         local = tmp_path / "doc.md"
@@ -662,6 +679,69 @@ class TestOrchestrateSectioned:
 
         assert (directory / "01-intro.md").read_text(encoding="utf-8") == "new remote A\n"
         assert (directory / "01-intro.md.orig").read_text(encoding="utf-8") == "unchanged\n"
+
+    _FENCE = "```mermaid\ngraph TD\n  A-->B\n```\n"
+
+    def _fence_section_setup(self, tmp_path, local_text, base_text, *, with_state):  # type: ignore[no-untyped-def]
+        directory = tmp_path / "big-doc"
+        directory.mkdir()
+        mapping = _sectioned_mapping(str(directory))
+        state = SyncState()
+        (directory / "01-intro.md").write_text(local_text, encoding="utf-8")
+        if with_state:
+            base_hash = save_base_content(str(tmp_path), base_text)
+            state.update(str(directory / "01-intro.md"), MappingState(
+                doc_id="doc-123", backend="fake", last_synced_at="2024-01-01T00:00:00+00:00",
+                base_hash=base_hash, remote_version="v1",
+                local_hash=sha256_of_content(base_text),
+            ))
+        return directory, mapping, state
+
+    def test_sectioned_first_sync_loss_writes_and_names_orig(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        directory, mapping, state = self._fence_section_setup(
+            tmp_path, self._FENCE, self._FENCE, with_state=False
+        )
+        backend = FakeBackend(
+            section_files={"01-intro.md": "![]()\n"},
+            sourceless_by_section={"01-intro.md": ["kix.a"]},
+        )
+
+        outcome = orchestrate_pull(mapping, backend, state, str(tmp_path), str(tmp_path / "s.json"))
+
+        assert outcome.result is not None and outcome.result.lost_local_content
+        assert str(directory / "01-intro.md.orig") in (outcome.result.message or "")
+        assert (directory / "01-intro.md.orig").read_text(encoding="utf-8") == self._FENCE
+
+    def test_sectioned_fast_forward_loss_names_the_orig(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        directory, mapping, state = self._fence_section_setup(
+            tmp_path, self._FENCE, self._FENCE, with_state=True
+        )
+        backend = FakeBackend(
+            section_files={"01-intro.md": "![]()\n"},
+            sourceless_by_section={"01-intro.md": ["kix.a"]},
+        )
+
+        outcome = orchestrate_pull(mapping, backend, state, str(tmp_path), str(tmp_path / "s.json"))
+
+        assert outcome.result is not None and outcome.result.lost_local_content
+        assert str(directory / "01-intro.md.orig") in (outcome.result.message or "")
+        assert "kix.a" in (outcome.result.message or "")
+
+    def test_sectioned_conflict_does_not_claim_a_lost_fence(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        f1, f2 = "```mermaid\nA-->B\n```", "```mermaid\nC-->D\n```"
+        directory, mapping, state = self._fence_section_setup(
+            tmp_path, f"```mermaid\nA-->X\n```\n\nmiddle\n\n{f2}\n",
+            f"{f1}\n\nmiddle\n\n{f2}\n", with_state=True,
+        )
+        backend = FakeBackend(
+            section_files={"01-intro.md": "![]()\n\nmiddle\n\n![]()\n"},
+            sourceless_by_section={"01-intro.md": ["kix.a"]},
+        )
+
+        outcome = orchestrate_pull(mapping, backend, state, str(tmp_path), str(tmp_path / "s.json"))
+
+        assert outcome.has_conflicts
+        assert outcome.result is not None and not outcome.result.lost_local_content
 
     def test_sectioned_consecutive_fast_forwards_do_not_clobber_earlier_orig_backup(
         self, tmp_path

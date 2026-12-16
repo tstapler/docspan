@@ -1399,6 +1399,27 @@ class TestSync:
         assert result.exit_code == 0
         assert len(backend.push_calls) == 1
 
+    def test_clean_merge_with_a_lost_fence_exits_1_and_shows_the_warning(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        local = tmp_path / "doc.md"
+        local.write_text("x\n", encoding="utf-8")
+        cfg = _cfg_file(tmp_path)
+        backend = FakeBackend(remote_version="v2")
+        outcome = PullOutcome(
+            local_path=str(local), action="merged",
+            result=PullResult(
+                status="warning", doc_id="doc-123", local_path=str(local),
+                message="lost fence kix.m", lost_local_content=True,
+            ),
+        )
+        with patch("docspan.cli.main.load_config", return_value=_config(_mapping(local=str(local)))), \
+             patch("docspan.cli.main._get_backend", return_value=backend), \
+             patch("docspan.cli.main.orchestrate_pull", return_value=outcome), \
+             patch("docspan.cli.main.save_config"):
+            result = runner.invoke(app, ["sync", "--config", cfg])
+        assert result.exit_code == 1
+        assert "lost fence kix.m" in result.output
+        assert len(backend.push_calls) == 1
+
     def test_lost_fence_warning_is_shown_when_merge_has_conflicts(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         local = tmp_path / "doc.md"
         local.write_text("x\n", encoding="utf-8")
@@ -1593,6 +1614,32 @@ class TestConflictsResolve:
             result = runner.invoke(app, ["conflicts", "resolve", str(local), "--accept", "merged", "--config", cfg])
         assert result.exit_code == 0
         assert "Resolved" in result.output
+
+    def test_resolve_remote_treats_a_lost_fence_warning_as_success(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        local = tmp_path / "doc.md"
+        local.write_text("![]()\n", encoding="utf-8")
+        orig = tmp_path / "doc.md.orig"
+        orig.write_text("```mermaid\nA-->B\n```\n", encoding="utf-8")
+        cfg = _cfg_file(tmp_path)
+        _write_state(tmp_path, str(local), _fake_entry(str(local)))
+
+        class LostFenceBackend(FakeBackend):
+            name = "fake"
+
+            def pull(self, doc_id: str, local_path: str, **kwargs) -> PullResult:  # type: ignore[no-untyped-def]
+                return PullResult(
+                    status="warning", doc_id=doc_id, local_path=local_path,
+                    message="lost fence kix.r", lost_local_content=True,
+                )
+
+        with patch("docspan.cli.main.load_config", return_value=_config(_mapping(local=str(local)))), \
+             patch("docspan.cli.main._get_backend", return_value=LostFenceBackend()), \
+             patch("docspan.cli.main.record_state", return_value=True) as record:
+            result = runner.invoke(app, ["conflicts", "resolve", str(local), "--accept", "remote", "--config", cfg])
+        assert result.exit_code == 0, result.output
+        assert "lost fence kix.r" in _unwrapped(result.output)
+        assert orig.exists()
+        record.assert_called_once()
 
     def test_resolve_local_restores_orig_file(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         local = tmp_path / "doc.md"

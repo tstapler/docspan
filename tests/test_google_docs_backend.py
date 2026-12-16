@@ -1804,6 +1804,7 @@ class TestStructuralPullWarnsOnSourcelessImages:
         local = tmp_path / "doc.md"
         local.write_text(self._FENCE, encoding="utf-8")
         scratch = tmp_path / "scratch.md"
+        scratch.write_text(self._FENCE, encoding="utf-8")  # a guard-less pull would back this up
 
         result = backend.pull("doc-1", str(scratch), tab_id="t.0", sidecar_path=str(local))
 
@@ -1925,10 +1926,9 @@ class TestStructuralPullWarnsOnSourcelessImages:
             "doc-1", str(tmp_path / "scratch"), split_level="HEADING_1", canonical_dir=str(real)
         )
 
-        assert result.status == "warning"
-        assert "01-section-1.md" in (result.message or "")
-        assert result.lost_local_content is True
-        assert "kix.a" in (result.message or "")
+        # Judged by the orchestrator after the per-section merge, not here.
+        assert result.sourceless_by_section == {"01-section-1.md": ["kix.a"]}
+        assert result.lost_local_content is False
 
 
 class TestPullStripsAppendixAndSurfacesDataUriWarnings:
