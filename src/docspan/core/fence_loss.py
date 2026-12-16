@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import itertools
 import os
 import re
@@ -32,6 +33,25 @@ def fence_replaced_by_empty_image(pre_pull: str, pulled: str) -> bool:
         len(_MERMAID_FENCE.findall(pre_pull)) > len(_MERMAID_FENCE.findall(pulled))
         and _EMPTY_SRC_IMAGE.search(pulled) is not None
     )
+
+
+def remote_replaced_fence(base: str, theirs: str) -> bool:
+    """False when the Doc itself deleted a fence (in `base`, gone from `theirs`) with no
+    empty image in its place; True when it swapped one for an empty image, or `base` is unknown.
+    """
+    if not base:
+        return True
+    base_lines = base.splitlines()
+    theirs_lines = theirs.splitlines()
+    matcher = difflib.SequenceMatcher(None, base_lines, theirs_lines, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag != "replace":
+            continue
+        if _MERMAID_FENCE.search("\n".join(base_lines[i1:i2])) and _EMPTY_SRC_IMAGE.search(
+            "\n".join(theirs_lines[j1:j2])
+        ):
+            return True
+    return False
 
 
 def backup_pre_pull(path: str, content: str) -> Optional[str]:

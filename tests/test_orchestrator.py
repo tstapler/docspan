@@ -442,6 +442,20 @@ class TestOrchestratePull:
         assert outcome.has_conflicts
         assert outcome.result is not None and not outcome.result.lost_local_content
 
+    def test_fence_deleted_in_the_doc_plus_an_unrelated_sourceless_image_is_not_a_loss(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        fence = "```mermaid\ngraph TD\n  A-->B\n```\n"
+        base = f"intro\n\nf1\n\nf2\n\n{fence}\nf3\n\nf4\n\n![](https://x/y.png)\n"
+        local = tmp_path / "doc.md"
+        local.write_text(base.replace("intro", "local intro", 1), encoding="utf-8")
+        state, state_path = _synced_state(tmp_path, str(local), base, remote_version="v1")
+        backend = self._sourceless_backend("intro\n\nf1\n\nf2\n\nf3\n\nf4\n\n![]()\n")
+
+        outcome = orchestrate_pull(_mapping(str(local)), backend, state, str(tmp_path), state_path)
+
+        assert outcome.action == "merged" and not outcome.has_conflicts
+        assert outcome.result is not None and not outcome.result.lost_local_content
+        assert not list(tmp_path.glob("doc.md.orig.*"))
+
     def test_merge_conflict_does_not_claim_a_lost_fence(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         base = "```mermaid\ngraph TD\n  A-->B\n```\n"
         local = tmp_path / "doc.md"
@@ -696,6 +710,20 @@ class TestOrchestrateSectioned:
                 local_hash=sha256_of_content(base_text),
             ))
         return directory, mapping, state
+
+    def test_sectioned_fence_deleted_in_the_doc_plus_unrelated_sourceless_image_is_not_a_loss(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        base = f"intro\n\nf1\n\nf2\n\n{self._FENCE}\nf3\n\nf4\n\n![](https://x/y.png)\n"
+        directory, mapping, state = self._fence_section_setup(
+            tmp_path, base.replace("intro", "local intro", 1), base, with_state=True
+        )
+        backend = FakeBackend(
+            section_files={"01-intro.md": "intro\n\nf1\n\nf2\n\nf3\n\nf4\n\n![]()\n"},
+            sourceless_by_section={"01-intro.md": ["kix.a"]},
+        )
+
+        outcome = orchestrate_pull(mapping, backend, state, str(tmp_path), str(tmp_path / "s.json"))
+
+        assert outcome.result is not None and not outcome.result.lost_local_content
 
     def test_sectioned_first_sync_loss_writes_and_names_orig(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         directory, mapping, state = self._fence_section_setup(
