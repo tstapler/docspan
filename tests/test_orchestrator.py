@@ -1564,6 +1564,72 @@ class TestRestyledUnchangedRemoteIsNotAMerge:
         assert preview.action == "would-merge"
 
 
+class TestSectionedRestyledUnchangedRemoteIsNotAMerge:
+    """Regression tests for #205: per-section version of #185's restyled-remote shortcut."""
+
+    LOCAL = TestFastForwardPreservesLocalStyle.LOCAL
+    ROUND_TRIPPED = TestFastForwardPreservesLocalStyle.ROUND_TRIPPED
+    EDITED = TestRestyledUnchangedRemoteIsNotAMerge.EDITED
+
+    def _setup(self, tmp_path, remote_content, status="ok"):  # type: ignore[no-untyped-def]
+        directory = tmp_path / "big-doc"
+        directory.mkdir()
+        section = directory / "01-intro.md"
+        section.write_text(self.EDITED, encoding="utf-8")
+        state = SyncState()
+        state.update(str(section), MappingState(
+            doc_id="doc-123", backend="fake", last_synced_at="2024-01-01T00:00:00+00:00",
+            base_hash=save_base_content(str(tmp_path), self.LOCAL), remote_version="v1",
+            local_hash=sha256_of_content(self.LOCAL),
+        ))
+        backend = FakeBackend(
+            remote_version="v2", section_files={"01-intro.md": remote_content}, pull_status=status,
+        )
+        return directory, section, state, str(tmp_path / ".markgate-state.json"), backend
+
+    def test_preview_reports_up_to_date(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        directory, section, state, state_path, backend = self._setup(tmp_path, self.ROUND_TRIPPED)
+
+        preview = preview_pull(_sectioned_mapping(str(directory)), backend, state, str(tmp_path))
+
+        assert preview.action == "up-to-date"
+        assert preview.conflict_count == 0
+        assert not os.path.exists(state_path)
+
+    def test_pull_keeps_local_edits_without_conflict_and_records_version_only(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        directory, section, state, state_path, backend = self._setup(tmp_path, self.ROUND_TRIPPED)
+
+        outcome = orchestrate_pull(_sectioned_mapping(str(directory)), backend, state, str(tmp_path), state_path)
+
+        assert outcome.action == "up-to-date"
+        assert not outcome.has_conflicts
+        assert section.read_text(encoding="utf-8") == self.EDITED
+        assert not (directory / "01-intro.md.orig").exists()
+        entry = SyncState.load(state_path).get(str(section))
+        assert entry is not None and entry.remote_version == "v2"
+        assert entry.local_hash == sha256_of_content(self.LOCAL)
+
+    def test_real_remote_edit_still_merges_and_preview_agrees(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        remote = self.ROUND_TRIPPED.replace("# Title", "# Title edited remotely")
+        directory, section, state, state_path, backend = self._setup(tmp_path, remote)
+
+        preview = preview_pull(_sectioned_mapping(str(directory)), backend, state, str(tmp_path))
+        outcome = orchestrate_pull(_sectioned_mapping(str(directory)), backend, state, str(tmp_path), state_path)
+
+        assert preview.action == "would-merge"
+        assert outcome.action == "merged"
+
+    def test_warning_status_takes_no_shortcut_and_preview_agrees(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        directory, section, state, state_path, backend = self._setup(tmp_path, self.ROUND_TRIPPED, "warning")
+
+        preview = preview_pull(_sectioned_mapping(str(directory)), backend, state, str(tmp_path))
+        outcome = orchestrate_pull(_sectioned_mapping(str(directory)), backend, state, str(tmp_path), state_path)
+
+        assert preview.action == "would-merge"
+        assert outcome.action == "merged"
+        assert outcome.result is not None and outcome.result.status == "warning"
+
+
 class TestPreserveLocalStyleNeverDropsRemoteEdits:
     """A style-insensitive key must not hide a real remote edit (review of #194)."""
 
