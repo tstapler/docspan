@@ -1446,6 +1446,18 @@ class DocsRequestBuilder:
                 for ci, ti in zip(range(i1, i2), range(j1, j2)):
                     # Pass 2 writes inline styling on restyled paragraphs too,
                     # so span changes are reported alongside a restyle.
+                    cur_node, tgt_node = current[ci], target[ti]
+                    if isinstance(cur_node, DocsTableNode) and isinstance(tgt_node, DocsTableNode):
+                        # Pass 2 writes a table's cell spans via
+                        # build_table_cell_span_requests, paired by row/column.
+                        cell_entries = self._table_cell_entries(
+                            cur_node, tgt_node, edit_group, resolver, local_path
+                        )
+                        if cell_entries:
+                            entries.extend(cell_entries)
+                        else:
+                            unchanged_count += 1
+                        continue
                     sc = self._span_changes(current[ci], target[ti], resolver, local_path)
                     restyled = self._restyles(current[ci], target[ti])
                     if sc or restyled:
@@ -3247,10 +3259,36 @@ class DocsRequestBuilder:
             or abs(current_node.height_pt - target_node.height_pt) > _IMAGE_SIZE_TOLERANCE_PT
         )
 
+    def _table_cell_entries(
+        self,
+        current: DocsTableNode,
+        target: DocsTableNode,
+        edit_group: int,
+        resolver: Optional["cross_doc_links.CrossDocLinkResolver"],
+        local_path: Optional[str],
+    ) -> List[DiffEntry]:
+        """One "change" entry per same-text cell whose inline attributes push would write."""
+        out: List[DiffEntry] = []
+        for r, (cur_row, tgt_row) in enumerate(zip(current.rows, target.rows)):
+            for cur_cell, tgt_cell in zip(cur_row, tgt_row):
+                if cur_cell.text != tgt_cell.text:
+                    continue
+                sc = self._span_changes(cur_cell, tgt_cell, resolver, local_path)
+                if sc:
+                    out.append(DiffEntry(
+                        kind="change",
+                        current_text=cur_cell.text,
+                        target_text=tgt_cell.text,
+                        style="TABLE",
+                        edit_group=edit_group,
+                        span_changes=sc,
+                    ))
+        return out
+
     @staticmethod
     def _span_changes(
-        current_node: Node,
-        target_node: Node,
+        current_node: Union[Node, TableCell],
+        target_node: Union[Node, TableCell],
         resolver: Optional["cross_doc_links.CrossDocLinkResolver"] = None,
         local_path: Optional[str] = None,
     ) -> List[SpanChange]:
@@ -3262,12 +3300,11 @@ class DocsRequestBuilder:
         side still align, and a missing/default span reads the same as an
         empty one. Target links go through the same link_payload push uses;
         only a resolved absolute http(s) url is compared, since an anchor
-        needs heading ids that don't exist before pass 1. Table cells are not
-        inspected.
+        needs heading ids that don't exist before pass 1. Also accepts two
+        `TableCell`s, which carry the same `spans`.
         """
-        if not isinstance(current_node, DocsParagraphNode) or not isinstance(
-            target_node, DocsParagraphNode
-        ):
+        kinds = (DocsParagraphNode, TableCell)
+        if not isinstance(current_node, kinds) or not isinstance(target_node, kinds):
             return []
 
         def resolved(href: Optional[str]) -> Optional[str]:
@@ -3277,7 +3314,7 @@ class DocsRequestBuilder:
             url = payload.get("url") if payload else None
             return url if url and url.startswith(("http://", "https://")) else None
 
-        def per_char(node: DocsParagraphNode, is_target: bool) -> List[Tuple]:
+        def per_char(node: Union[DocsParagraphNode, TableCell], is_target: bool) -> List[Tuple]:
             return [
                 (resolved(sp.link) if is_target else sp.link, sp.bold, sp.italic, sp.monospace)
                 for sp in node.spans

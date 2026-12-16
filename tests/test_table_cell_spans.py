@@ -767,3 +767,41 @@ class TestUnplacedCellWarningIsActionable:
 
         message = GoogleDocsBackend._render_unplaced_cells([UnplacedCell(2, 3, "x", _REASON_OVERFLOW)])
         assert "row 3, col 4" in message and "runs past the end of the cell" in message
+
+
+class TestDryRunReportsCellLinkChanges:
+    """`push --dry-run` must list what `build_table_cell_span_requests` would write (#204)."""
+
+    @staticmethod
+    def _current(url: str) -> dict:
+        return _doc_with_rows([
+            [_cell("ref", 30), _cell("note", 34)],
+            [_cell("docs", 40, link={"url": url}), _cell("x", 46)],
+        ])
+
+    @staticmethod
+    def _target(url: str) -> list:
+        return markdown.parse(f"## A1 — Current state\n\n| ref | note |\n| --- | --- |\n| [docs]({url}) | x |\n")
+
+    def test_changed_cell_link_is_reported_and_push_writes_the_same_url(self) -> None:
+        doc = self._current("https://old.example.com")
+        target = self._target("https://new.example.com")
+
+        entries, unchanged = builder.diff_summary(structure.parse(doc), target)
+        written = builder.build_table_cell_span_requests(doc, target)
+
+        changed = [e for e in entries if e.span_changes]
+        assert len(changed) == 1 and changed[0].current_text == "docs"
+        sc = changed[0].span_changes[0]
+        assert (sc.old_link, sc.new_link) == ("https://old.example.com", "https://new.example.com")
+        urls = [r["updateTextStyle"]["textStyle"]["link"]["url"] for r in written if "updateTextStyle" in r]
+        assert urls == [sc.new_link]
+
+    def test_unchanged_cell_link_reports_nothing(self) -> None:
+        doc = self._current("https://same.example.com")
+        target = self._target("https://same.example.com")
+
+        entries, unchanged = builder.diff_summary(structure.parse(doc), target)
+
+        assert [e for e in entries if e.span_changes] == []
+        assert entries == [] and unchanged >= 1
