@@ -1384,6 +1384,26 @@ class TestRestyledUnchangedRemoteIsNotAMerge:
         entry = state.get(str(local))
         assert entry is not None and entry.remote_version == "v2"
         assert entry.local_hash == sha256_of_content(self.LOCAL)
+        reloaded = SyncState.load(state_path).get(str(local))
+        assert reloaded is not None and reloaded.remote_version == "v2"
+        assert reloaded.local_hash == sha256_of_content(self.LOCAL)
+
+    def test_pull_warning_does_not_take_the_shortcut(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        local, state, state_path, backend = self._setup(tmp_path, self.ROUND_TRIPPED)
+        backend.pull_status = "warning"
+
+        outcome = orchestrate_pull(_mapping(str(local)), backend, state, str(tmp_path), state_path)
+
+        assert outcome.action != "local-only"
+        assert outcome.result is not None and outcome.result.status == "warning"
+
+    def test_state_save_failure_is_logged_not_raised(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        local, state, state_path, backend = self._setup(tmp_path, self.ROUND_TRIPPED)
+
+        with patch.object(SyncState, "save", side_effect=OSError("disk full")):
+            outcome = orchestrate_pull(_mapping(str(local)), backend, state, str(tmp_path), state_path)
+
+        assert outcome.action == "local-only"
 
     def test_real_remote_edit_still_merges(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         remote = self.ROUND_TRIPPED.replace("# Title", "# Title edited remotely")

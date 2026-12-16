@@ -959,9 +959,17 @@ def _merge_pull(
 
     base_content = get_base_content(state_dir, base_hash)
     entry = state.get(mapping.local)
-    if entry is not None and _remote_matches_base(base_content, theirs_content):
+    # A warning must reach the user, so only a clean pull may take the shortcut.
+    if (
+        entry is not None
+        and tmp_result.status == "ok"
+        and _remote_matches_base(base_content, theirs_content)
+    ):
         state.update(mapping.local, replace(entry, remote_version=remote_version))
-        state.save(state_path)
+        try:
+            state.save(state_path)
+        except Exception:
+            logger.warning("Failed to save sync state for %s", mapping.local, exc_info=True)
         return PullOutcome(local_path=mapping.local, action="local-only")
 
     _write_orig_backup(mapping.local + ORIG_SUFFIX, local_content)
