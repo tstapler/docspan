@@ -717,8 +717,20 @@ def preview_pull(
     )
 
 
+def _section_remote_changed(
+    status: str, state_dir: str, entry: MappingState, theirs_content: str,
+) -> bool:
+    """Per-section "did the remote text change", shared by preview and real pull.
+
+    A restyled round trip of the base is not a change (same gate as `_can_skip_merge`).
+    """
+    if sha256_of_content(theirs_content) == entry.base_hash:
+        return False
+    return not _can_skip_merge(status, get_base_content(state_dir, entry.base_hash), theirs_content)
+
+
 def _classify_preview_sections(
-    tmp_dir: str, canonical_dir: str, state: SyncState, state_dir: str,
+    tmp_dir: str, canonical_dir: str, state: SyncState, state_dir: str, status: str = "ok",
 ) -> tuple[bool, int, int, int]:
     """`_preview_pull_sectioned`'s per-section loop, extracted to keep that
     function's own length down. Runs the same three-way merge
@@ -749,7 +761,7 @@ def _classify_preview_sections(
             with open(local_section_path, encoding="utf-8") as fh:
                 local_content = fh.read()
         local_changed = local_exists and sha256_of_content(local_content) != entry.local_hash
-        remote_changed = sha256_of_content(theirs_content) != entry.base_hash
+        remote_changed = _section_remote_changed(status, state_dir, entry, theirs_content)
 
         if not remote_changed and not local_changed:
             continue
@@ -802,7 +814,7 @@ def _preview_pull_sectioned(
             return PullPreview(local_path=mapping.local, action="error", message=pull_result.message)
 
         any_merge, conflict_total, written_files, first_sync_files = _classify_preview_sections(
-            tmp_dir, canonical_dir, state, state_dir,
+            tmp_dir, canonical_dir, state, state_dir, pull_result.status,
         )
 
     if any_merge:
@@ -1029,6 +1041,7 @@ def _merge_section_files(
     remote_version: str,
     sourceless_by_section: Optional[dict[str, list[str]]] = None,
     lost_fence_notes: Optional[list[str]] = None,
+    status: str = "ok",
 ) -> tuple[bool, bool, int, int, int]:
     """Per-section first-sync/fast-forward/local-only/three-way-merge loop.
 
@@ -1099,7 +1112,11 @@ def _merge_section_files(
 
         current_local_hash = sha256_of_content(local_content) if local_exists else ""
         local_changed = local_exists and current_local_hash != entry.local_hash
-        remote_changed = sha256_of_content(theirs_content) != entry.base_hash
+        remote_changed = _section_remote_changed(status, state_dir, entry, theirs_content)
+
+        if not remote_changed and entry.remote_version != remote_version:
+            # Restyled-only remote: keep local hashes, just note the new revision.
+            state.update(local_section_path, replace(entry, remote_version=remote_version))
 
         if not remote_changed and not local_changed:
             continue
@@ -1300,6 +1317,7 @@ def _orchestrate_pull_sectioned(
                     tmp_dir, canonical_dir, staging_dir, state, state_dir, state_path,
                     mapping, remote_version,
                     pull_result.sourceless_by_section, lost_fence_notes,
+                    pull_result.status,
                 )
             )
             if lost_fence_notes:
