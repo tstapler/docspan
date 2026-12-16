@@ -10,6 +10,7 @@ itself — never by a separately-fetched CLI-layer preview.
 from __future__ import annotations
 
 import html
+import re
 from dataclasses import dataclass, field
 from typing import Dict, List, Literal, Optional, Tuple
 
@@ -44,8 +45,17 @@ class HighRiskParagraph:
     comments: List[AtRiskComment] = field(default_factory=list)
 
 
+_IGNORABLE = dict.fromkeys(map(ord, "\u200b\u200c\u200d\ufeff"))
+
+
 def _squash_ws(text: str) -> str:
-    return " ".join(text.split())
+    """Collapse whitespace runs; drop zero-width characters Drive/editors insert."""
+    return " ".join(text.translate(_IGNORABLE).split())
+
+
+def _contains_whole_words(haystack: str, needle: str) -> bool:
+    """`needle` in `haystack`, but not flanked by a word character on either side."""
+    return re.search(rf"(?<!\w){re.escape(needle)}(?!\w)", haystack) is not None
 
 
 def _quote_overlaps_paragraph(quoted: str, paragraph: str) -> bool:
@@ -55,15 +65,16 @@ def _quote_overlaps_paragraph(quoted: str, paragraph: str) -> bool:
     HTML-escape it, so compare per line after unescaping and whitespace-collapsing, and in both
     directions (a quote part inside the paragraph, or the paragraph, minus a
     legacy "> " prefix, inside a quote part). Over-matching only costs a
-    --force; under-matching destroys a comment.
+    --force; under-matching destroys a comment. The paragraph-inside-quote
+    direction requires word boundaries so `Note` doesn't match `Footnote`.
     """
     para = _squash_ws(paragraph)
     para_body = para[2:] if para.startswith("> ") else para
-    for raw in html.unescape(quoted).splitlines():
+    for raw in html.unescape(quoted.translate(_IGNORABLE)).splitlines():
         part = _squash_ws(raw)
         if not part:
             continue
-        if part in para or (para_body and para_body in part):
+        if part in para or (para_body and _contains_whole_words(part, para_body)):
             return True
     return False
 

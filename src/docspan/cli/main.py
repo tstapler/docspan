@@ -315,14 +315,20 @@ def push(
     force: bool = typer.Option(
         False, "--force", help="Push even if the remote changed since the last sync or push() flags a comment-risk paragraph"
     ),
-    fail_on_comment_loss: bool = typer.Option(
+    fail_on_style_upgrade: bool = typer.Option(
         False,
-        "--fail-on-comment-loss",
+        "--fail-on-style-upgrade",
         help=(
             "Exit non-zero if any paragraph was (or would be) rewritten to add native "
             "blockquote styling (see STYLE_UPGRADE_COUNT in the output), whether or not "
             "a comment is anchored to it. Reporting only — never blocks the write itself."
         ),
+    ),
+    fail_on_comment_loss: bool = typer.Option(
+        False,
+        "--fail-on-comment-loss",
+        hidden=True,
+        help="Deprecated alias for --fail-on-style-upgrade.",
     ),
 ) -> None:
     """Push local markdown files to remote docs.
@@ -334,6 +340,9 @@ def push(
     code 1. A push that wrote but returned a warning (yellow ⚠) exits 2,
     so scripts can tell "wrote, with notes" from "failed or refused".
     """
+    if fail_on_comment_loss:
+        err_console.print("--fail-on-comment-loss is deprecated; use --fail-on-style-upgrade.")
+        fail_on_style_upgrade = True
     config, config_path, prefix, loaded_mtime = _resolve_with_mtime(config_path, prefix)
     # `mappings` (all of config.mappings) is passed to orchestrate_push()
     # below for cross-doc link resolution — it must stay the full set even
@@ -359,7 +368,7 @@ def push(
     # across every mapping pushed this run — reported via STYLE_UPGRADE_COUNT
     # (Story 4.3). Purely a reporting aggregate: it is never consulted to
     # decide whether to skip a write (that stays push()'s job, per the
-    # Story 1.2.3/1.2.4 note below) — only --fail-on-comment-loss's post-hoc
+    # Story 1.2.3/1.2.4 note below) — only --fail-on-style-upgrade's post-hoc
     # exit-code check reads it.
     style_upgrade_count = 0
     # Shared across every mapping's push() call below (criterion 11): each
@@ -507,10 +516,10 @@ def push(
 
     # Emitted on every run (dry-run or real), always, even when 0 — see
     # docs/backends/google-docs.md. No color/glyphs: this line is meant to be
-    # machine-parsed (e.g. from CI). --fail-on-comment-loss is a legacy name: it fires on any style
-    # upgrade, and only post-hoc (push() owns gating the write).
+    # machine-parsed (e.g. from CI). The gate fires on any style upgrade, and only post-hoc
+    # (push() owns gating the write).
     console.print(f"STYLE_UPGRADE_COUNT={style_upgrade_count}")
-    if fail_on_comment_loss and style_upgrade_count > 0:
+    if fail_on_style_upgrade and style_upgrade_count > 0:
         had_error = True
 
     _exit_for_push_results(had_error, had_warning)

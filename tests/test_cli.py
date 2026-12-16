@@ -509,6 +509,49 @@ class TestPush:
             result = runner.invoke(app, ["push", "--fail-on-comment-loss", "--config", cfg])
         assert result.exit_code == 1
         assert "STYLE_UPGRADE_COUNT=1" in result.output
+        assert "deprecated" in result.output
+
+    def test_fail_on_style_upgrade_passed_with_style_upgrades_exits_nonzero(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        local = tmp_path / "doc.md"
+        local.write_text("content\n", encoding="utf-8")
+        cfg = _cfg_file(tmp_path)
+        backend = FakeBackendWithPreview(
+            preview_high_risk=[
+                HighRiskParagraph(paragraph_text="> A note", reasons=["style_upgrade"]),
+            ]
+        )
+        outcome = PushOutcome(
+            local_path=str(local),
+            result=PushResult(status="ok", doc_id="doc-123", url="https://example.com/doc"),
+            state_saved=True,
+        )
+        with patch("docspan.cli.main.load_config", return_value=_config(_mapping(local=str(local)))), \
+             patch("docspan.cli.main._get_backend", return_value=backend), \
+             patch("docspan.cli.main.orchestrate_push", return_value=outcome):
+            result = runner.invoke(app, ["push", "--fail-on-style-upgrade", "--config", cfg])
+        assert result.exit_code == 1
+        assert "STYLE_UPGRADE_COUNT=1" in result.output
+
+    def test_fail_on_style_upgrade_not_passed_with_style_upgrades_exits_zero(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        local = tmp_path / "doc.md"
+        local.write_text("content\n", encoding="utf-8")
+        cfg = _cfg_file(tmp_path)
+        backend = FakeBackendWithPreview(
+            preview_high_risk=[
+                HighRiskParagraph(paragraph_text="> A note", reasons=["style_upgrade"]),
+            ]
+        )
+        outcome = PushOutcome(
+            local_path=str(local),
+            result=PushResult(status="ok", doc_id="doc-123", url="https://example.com/doc"),
+            state_saved=True,
+        )
+        with patch("docspan.cli.main.load_config", return_value=_config(_mapping(local=str(local)))), \
+             patch("docspan.cli.main._get_backend", return_value=backend), \
+             patch("docspan.cli.main.orchestrate_push", return_value=outcome):
+            result = runner.invoke(app, ["push", "--config", cfg])
+        assert result.exit_code == 0
+        assert "STYLE_UPGRADE_COUNT=1" in result.output
 
     def test_fail_on_comment_loss_passed_with_zero_style_upgrades_stays_exit_zero(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         local = tmp_path / "doc.md"

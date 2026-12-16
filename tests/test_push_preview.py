@@ -1035,3 +1035,52 @@ def test_find_high_risk_paragraphs_should_IgnoreQuoteOnUnrelatedParagraphs() -> 
     result = find_high_risk_paragraphs([_upgrade_entry()], comments)
 
     assert [hr.reasons for hr in result] == [["style_upgrade"]]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Issue #208: word-boundary matching and zero-width characters
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _flagged(current: str, quote: str) -> bool:
+    entries = [DiffEntry(kind="change", current_text=current, target_text="x", style="NORMAL_TEXT")]
+    comments = [{"id": "c1", "quotedFileContent": {"value": quote}, "author": {"displayName": "R"}}]
+    return bool(find_high_risk_paragraphs(entries, comments))
+
+
+def test_short_paragraph_does_not_match_quote_containing_it_mid_word() -> None:
+    assert not _flagged("note", "Footnote about things")
+    assert not _flagged("> note", "Footnote about things")
+
+
+def test_short_paragraph_still_matches_quote_containing_it_as_a_whole_word() -> None:
+    assert _flagged("Note", "A Note about things")
+    assert _flagged("> Note", "Note")
+    assert _flagged("Note", "Note, about things")
+
+
+def test_quote_inside_longer_paragraph_still_matches_mid_word() -> None:
+    """A real anchor can start or end mid-word, so this direction stays substring."""
+    assert _flagged("Footnote about things", "note about")
+
+
+def test_whole_word_match_on_one_line_of_a_multi_line_quote() -> None:
+    assert _flagged("Second line", "First line\nSecond line\nThird")
+    assert not _flagged("Second", "First line\nSecondary line\nThird")
+
+
+def test_whole_word_match_with_escaped_quote_and_whitespace_runs() -> None:
+    assert _flagged('say  "hi"', "he did say &quot;hi&quot; loudly")
+    assert _flagged("Say   hi", "Then Say hi there")
+
+
+def test_paragraph_with_punctuation_edges_matches_at_boundaries() -> None:
+    assert _flagged("(done)", "all (done) now")
+    assert not _flagged("done", "undone")
+
+
+def test_zero_width_characters_are_ignored_when_comparing() -> None:
+    assert _flagged("alpha beta", "alpha\u200b beta")
+    assert _flagged("al\u200bpha beta", "alpha beta")
+    assert _flagged("\ufeffNote", "A Note here")
+    assert _flagged("Note", "A No\u200cte\u200d here")
+    assert not _flagged("Note", "Foo\u200bnote")
