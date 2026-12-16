@@ -249,6 +249,8 @@ class DocModel:
                 start, end = rng["startIndex"], rng["endIndex"]
                 _check_delete(flat, start, end)
                 flat = flat[:start - 1] + flat[end - 1:]
+                # UNVERIFIED against a live Doc: a deleted paragraph break leaves the
+                # surviving final newline's attributes, i.e. the second paragraph's.
                 meta = meta[:start - 1] + meta[end - 1:]
             elif "insertText" in request:
                 inner = request["insertText"]
@@ -1447,10 +1449,6 @@ def test_replacing_two_tables_around_an_empty_paragraph_adds_no_blank() -> None:
     assert kinds.count("") == 3, f"leading and between anchors plus terminal: {kinds}"
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# TITLE / SUBTITLE have no markdown syntax (projection rule 2)
-# ─────────────────────────────────────────────────────────────────────────────
-
 # ── #206: the model now tracks bullets, so "no empty bullet" is checked, not inferred ──
 #
 # Docs API reference, InsertTableRequest (documents/request#inserttablerequest):
@@ -1471,6 +1469,7 @@ def _empty_bullets(model: DocModel) -> List[int]:
 
 
 def test_the_model_puts_the_table_start_one_index_after_the_insert_location() -> None:
+    """Model-only: pins the simulator's mirror of the API sentence, not production."""
     model = DocModel([Para("Intro."), Para("")])
     after = model.apply([{"insertTable": {"location": {"index": 8}, "rows": 1, "columns": 1}}])
     content = after.doc()["body"]["content"]
@@ -1479,6 +1478,7 @@ def test_the_model_puts_the_table_start_one_index_after_the_insert_location() ->
 
 
 def test_the_model_carries_a_bullet_onto_the_newline_insert_table_adds() -> None:
+    """Model-only: pins the simulator's assumed inheritance, not production."""
     model = DocModel([Para("Item.", bullet=True), Para("")])
     after = model.apply([{"insertTable": {"location": {"index": 1}, "rows": 1, "columns": 1}}])
     assert _empty_bullets(after) == [0], "split newline must inherit the bullet"
@@ -1505,7 +1505,8 @@ def test_rewriting_a_table_into_a_bullet_list_leaves_no_empty_bullet() -> None:
 
 
 def test_withholding_the_bullet_reset_is_caught_by_the_model() -> None:
-    """Mutation check: without #203's reset the modelled doc has an empty bullet."""
+    """Hand-built mutation: filter the reset out of the requests (production builder untouched)
+    and show the model then reports an empty bullet."""
     model = DocModel(_TABLE_THEN_PARAGRAPH)
     requests, _after = _projected_push(
         model, _THREE_COLUMN_TABLE + _BULLETS + "A closing paragraph.\n"
@@ -1518,6 +1519,21 @@ def test_withholding_the_bullet_reset_is_caught_by_the_model() -> None:
     ]
     assert len(mutated) < len(requests), "mutation removed nothing"
     assert _empty_bullets(model.apply(mutated)) != []
+
+
+def test_the_anchor_delete_alone_removes_the_blank_before_a_rewritten_table() -> None:
+    """Only the anchor delete can remove the user's blank here: the table is the whole change."""
+    model = DocModel([
+        Para("Intro."), Para(""), Table([["a", "b"]]), Para("Tail."), Para(""),
+    ])
+    requests, after = _projected_push(
+        model, "Intro.\n\n| x | y | z |\n|---|---|---|\n| 1 | 2 | 3 |\n\nTail.\n"
+    )
+    deletes = _anchor_deletes(requests, model)
+    assert len(deletes) == 1, requests
+    assert deletes[0]["deleteContentRange"]["range"] == {"startIndex": 8, "endIndex": 9}
+    kinds = [u.text if isinstance(u, Para) else "TABLE" for u in after.units]
+    assert kinds == ["Intro.", "", "TABLE", "Tail.", ""], kinds
 
 
 def _starts_at(request: dict, index: int) -> bool:
@@ -1545,6 +1561,10 @@ def test_a_table_after_a_paragraph_adds_one_blank_and_a_second_push_is_a_no_op()
     assert [r for r in again if "insertTable" in r or "deleteContentRange" in r] == []
     assert after_again.units == after.units
 
+
+# ─────────────────────────────────────────────────────────────────────────────
+# TITLE / SUBTITLE have no markdown syntax (projection rule 2)
+# ─────────────────────────────────────────────────────────────────────────────
 
 def _round_trip(style: str) -> tuple[int, int, list[str]]:
     """pull → push over a one-paragraph doc. Returns (diffs, requests, residue)."""
