@@ -30,6 +30,7 @@ from docspan.core.fence_loss import (
     backup_pre_pull,
     describe_lost_fence,
     fence_replaced_by_empty_image,
+    remote_replaced_fence,
 )
 from docspan.core.merge import three_way_merge
 from docspan.core.paths import BASE_FILE_SUFFIX, BASE_STORE_DIR, ORIG_SUFFIX, STATE_FILENAME
@@ -1003,6 +1004,7 @@ def _merge_pull(
         tmp_result.sourceless_image_ids
         and not merge_result.has_conflicts
         and fence_replaced_by_empty_image(local_content, merge_result.merged)
+        and remote_replaced_fence(base_content, theirs_content)
     ):
         note = describe_lost_fence(
             tmp_result.sourceless_image_ids,
@@ -1059,10 +1061,20 @@ def _merge_section_files(
     written_files = 0
     first_sync_files = 0
 
-    def note_lost_fence(filename: str, pre_pull: str, written: str) -> None:
-        """Judge on what was written to the section; back up the pre-pull content."""
+    def note_lost_fence(
+        filename: str, pre_pull: str, written: str, base: str = "", theirs: str = ""
+    ) -> None:
+        """Judge on what was written to the section; back up the pre-pull content.
+
+        `base`/`theirs` (when known) rule out a fence the Doc itself deleted.
+        """
         ids = (sourceless_by_section or {}).get(filename)
-        if lost_fence_notes is None or not ids or not fence_replaced_by_empty_image(pre_pull, written):
+        if (
+            lost_fence_notes is None
+            or not ids
+            or not fence_replaced_by_empty_image(pre_pull, written)
+            or not remote_replaced_fence(base, theirs)
+        ):
             return
         real = os.path.join(canonical_dir, filename)
         staged = os.path.join(staging_dir, filename)
@@ -1127,7 +1139,10 @@ def _merge_section_files(
             # a docspan pull/push cycle, so back up unconditionally before overwriting.
             if local_exists:
                 _write_orig_backup(staged_section_path + ORIG_SUFFIX, local_content)
-                note_lost_fence(filename, local_content, theirs_content)
+                note_lost_fence(
+                    filename, local_content, theirs_content,
+                    get_base_content(state_dir, entry.base_hash), theirs_content,
+                )
             with open(staged_section_path, "w", encoding="utf-8") as fh:
                 fh.write(theirs_content)
             _record_state(
@@ -1160,7 +1175,9 @@ def _merge_section_files(
             any_conflicts = True
             conflict_total += merge_result.conflict_count
         else:
-            note_lost_fence(filename, local_content, merge_result.merged)
+            note_lost_fence(
+                filename, local_content, merge_result.merged, base_content, theirs_content
+            )
 
     return any_merge, any_conflicts, conflict_total, written_files, first_sync_files
 

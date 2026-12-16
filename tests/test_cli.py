@@ -1533,6 +1533,72 @@ class TestSync:
         assert local.read_text(encoding="utf-8") == fence
         assert len(backend.push_calls) == 2
 
+    def _sectioned_loss_setup(self, tmp_path):  # type: ignore[no-untyped-def]
+        """A sectioned mapping whose one section pulls back as a bare `![]()`."""
+        from docspan.core.orchestrator import save_base_content
+
+        fence = "```mermaid\ngraph TD\n  A-->B\n```\n"
+        directory = tmp_path / "big-doc"
+        directory.mkdir()
+        section = directory / "01-intro.md"
+        section.write_text(fence, encoding="utf-8")
+        base_hash = save_base_content(str(tmp_path), fence)
+        state = _state_with(str(section), MappingState(
+            doc_id="doc-123", backend="fake", last_synced_at="2026-01-01T00:00:00Z",
+            local_hash=sha256_of_content(fence), remote_version="v1", base_hash=base_hash,
+        ))
+        mapping = Mapping(
+            local=str(directory), backend="fake", remote_id="doc-123",
+            sectioned=True, split_level="HEADING_1",
+        )
+
+        class SectionedLossBackend(FakeBackend):
+            name = "fake"
+
+            def pull_sectioned(self, doc_id, local_dir, split_level, tab_id=None, canonical_dir=None, **kwargs):  # type: ignore[no-untyped-def]
+                with open(os.path.join(local_dir, "01-intro.md"), "w", encoding="utf-8") as fh:
+                    fh.write("![]()\n")
+                return PullResult(
+                    status="ok", doc_id=doc_id, local_path=local_dir,
+                    sourceless_by_section={"01-intro.md": ["kix.sec"]},
+                )
+
+            def push_sectioned(self, directory, doc_id, **kwargs):  # type: ignore[no-untyped-def]
+                self.push_calls.append({"local_path": directory, "doc_id": doc_id, "force": False})
+                return PushResult(status="ok", doc_id=doc_id, url="https://example.com/doc")  # type: ignore[arg-type]
+
+        return fence, section, mapping, state, SectionedLossBackend(remote_version="v2")
+
+    def test_pull_on_a_sectioned_mapping_with_a_loss_exits_1_and_names_the_backup(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        fence, section, mapping, state, backend = self._sectioned_loss_setup(tmp_path)
+        cfg = _cfg_file(tmp_path)
+        with patch("docspan.cli.main.load_config", return_value=_config(mapping)), \
+             patch("docspan.cli.main._get_backend", return_value=backend), \
+             patch("docspan.cli.main._load_state", return_value=state), \
+             patch("docspan.cli.main.save_config"):
+            result = runner.invoke(app, ["pull", "--config", cfg])
+        out = _unwrapped(result.output)
+        assert result.exit_code == 1, out
+        squeezed = "".join(out.split())  # Rich wraps a long tmp path mid-name
+        assert "kix.sec" in squeezed and "01-intro.md.orig" in squeezed
+        assert section.read_text(encoding="utf-8") == "![]()\n"
+        assert Path(str(section) + ".orig").read_text(encoding="utf-8") == fence
+
+    def test_sync_on_a_sectioned_mapping_with_a_loss_exits_1_and_still_pushes(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        fence, section, mapping, state, backend = self._sectioned_loss_setup(tmp_path)
+        cfg = _cfg_file(tmp_path)
+        with patch("docspan.cli.main.load_config", return_value=_config(mapping)), \
+             patch("docspan.cli.main._get_backend", return_value=backend), \
+             patch("docspan.cli.main._load_state", return_value=state), \
+             patch("docspan.cli.main.save_config"):
+            result = runner.invoke(app, ["sync", "--config", cfg])
+        out = _unwrapped(result.output)
+        assert result.exit_code == 1, out
+        squeezed = "".join(out.split())  # Rich wraps a long tmp path mid-name
+        assert "kix.sec" in squeezed and "01-intro.md.orig" in squeezed
+        assert Path(str(section) + ".orig").read_text(encoding="utf-8") == fence
+        assert len(backend.push_calls) == 1
+
     def test_pull_only_mapping_never_pushed(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         local = tmp_path / "doc.md"
         cfg = _cfg_file(tmp_path)
@@ -1667,7 +1733,7 @@ class TestConflictsResolve:
         local = tmp_path / "doc.md"
         local.write_text("![]()\n", encoding="utf-8")
         orig = tmp_path / "doc.md.orig"
-        orig.write_text("```mermaid\nA-->B\n```\n", encoding="utf-8")
+        orig.write_text("stale merge backup\n", encoding="utf-8")
         cfg = _cfg_file(tmp_path)
         _write_state(tmp_path, str(local), _fake_entry(str(local)))
 
@@ -1675,6 +1741,7 @@ class TestConflictsResolve:
             name = "fake"
 
             def pull(self, doc_id: str, local_path: str, **kwargs) -> PullResult:  # type: ignore[no-untyped-def]
+                orig.write_text("```mermaid\nA-->B\n```\n", encoding="utf-8")  # the loss backup
                 return PullResult(
                     status="warning", doc_id=doc_id, local_path=local_path,
                     message="lost fence kix.r", lost_local_content=True,
@@ -1688,6 +1755,89 @@ class TestConflictsResolve:
         assert "lost fence kix.r" in _unwrapped(result.output)
         assert orig.exists()
         record.assert_called_once()
+
+    def _resolve_remote_with(self, tmp_path, backend_cls, orig_text, pre_sibling=None):  # type: ignore[no-untyped-def]
+        local = tmp_path / "doc.md"
+        local.write_text("<<<<<<< ours\nx\n=======\ny\n>>>>>>> theirs\n", encoding="utf-8")
+        orig = tmp_path / "doc.md.orig"
+        orig.write_text(orig_text, encoding="utf-8")
+        if pre_sibling is not None:
+            (tmp_path / pre_sibling).write_text("an older backup\n", encoding="utf-8")
+        cfg = _cfg_file(tmp_path)
+        _write_state(tmp_path, str(local), _fake_entry(str(local)))
+        with patch("docspan.cli.main.load_config", return_value=_config(_mapping(local=str(local)))), \
+             patch("docspan.cli.main._get_backend", return_value=backend_cls()), \
+             patch("docspan.cli.main.record_state", return_value=True):
+            result = runner.invoke(app, ["conflicts", "resolve", str(local), "--accept", "remote", "--config", cfg])
+        assert result.exit_code == 0, result.output
+        return orig
+
+    def test_resolve_remote_removes_the_stale_orig_after_a_clean_refetch(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        class CleanBackend(FakeBackend):
+            name = "fake"
+
+        orig = self._resolve_remote_with(tmp_path, CleanBackend, "stale merge backup\n")
+        assert not orig.exists()
+
+    def test_resolve_remote_removes_the_stale_orig_when_the_loss_backup_is_a_sibling(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        class SiblingBackupBackend(FakeBackend):
+            name = "fake"
+
+            def pull(self, doc_id: str, local_path: str, **kwargs) -> PullResult:  # type: ignore[no-untyped-def]
+                with open(local_path + ".orig.20260101T000000.0", "w", encoding="utf-8") as fh:
+                    fh.write("lost fence\n")
+                return PullResult(
+                    status="warning", doc_id=doc_id, local_path=local_path,
+                    message="lost fence kix.s", lost_local_content=True,
+                )
+
+        orig = self._resolve_remote_with(tmp_path, SiblingBackupBackend, "stale merge backup\n")
+        assert not orig.exists()
+        sibling = tmp_path / "doc.md.orig.20260101T000000.0"
+        assert sibling.read_text(encoding="utf-8") == "lost fence\n"
+
+    def test_resolve_remote_keeps_an_unchanged_orig_that_already_holds_the_lost_content(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        class LossBackend(FakeBackend):
+            name = "fake"
+
+            def pull(self, doc_id: str, local_path: str, **kwargs) -> PullResult:  # type: ignore[no-untyped-def]
+                return PullResult(
+                    status="warning", doc_id=doc_id, local_path=local_path,
+                    message="lost fence kix.k", lost_local_content=True,
+                )
+
+        marked = "<<<<<<< ours\nx\n=======\ny\n>>>>>>> theirs\n"
+        orig = self._resolve_remote_with(tmp_path, LossBackend, marked)
+        assert orig.read_text(encoding="utf-8") == marked
+
+    def test_resolve_remote_keeps_the_orig_when_a_reported_loss_wrote_no_other_backup(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        class FailedBackupBackend(FakeBackend):
+            name = "fake"
+
+            def pull(self, doc_id: str, local_path: str, **kwargs) -> PullResult:  # type: ignore[no-untyped-def]
+                return PullResult(
+                    status="warning", doc_id=doc_id, local_path=local_path,
+                    message="no backup could be written", lost_local_content=True,
+                )
+
+        orig = self._resolve_remote_with(tmp_path, FailedBackupBackend, "stale merge backup\n")
+        assert orig.read_text(encoding="utf-8") == "stale merge backup\n"
+
+    def test_resolve_remote_ignores_a_sibling_backup_that_predates_the_pull(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
+        class LossBackend(FakeBackend):
+            name = "fake"
+
+            def pull(self, doc_id: str, local_path: str, **kwargs) -> PullResult:  # type: ignore[no-untyped-def]
+                return PullResult(
+                    status="warning", doc_id=doc_id, local_path=local_path,
+                    message="lost fence kix.p", lost_local_content=True,
+                )
+
+        marked = "<<<<<<< ours\nx\n=======\ny\n>>>>>>> theirs\n"
+        orig = self._resolve_remote_with(
+            tmp_path, LossBackend, marked, pre_sibling="doc.md.orig.20200101T000000.0"
+        )
+        assert orig.read_text(encoding="utf-8") == marked
 
     def test_resolve_local_restores_orig_file(self, tmp_path) -> None:  # type: ignore[no-untyped-def]
         local = tmp_path / "doc.md"
