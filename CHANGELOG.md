@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0](https://github.com/tstapler/docspan/compare/docspan-v0.9.0...docspan-v0.10.0) (2026-12-16)
+
+
+### Features
+
+* **revisions:** Google Doc revision history, push guard, MCP tools ([#188](https://github.com/tstapler/docspan/issues/188)) ([6d1bb6f](https://github.com/tstapler/docspan/commit/6d1bb6ff1762638830ac1b8d098894aea6b34e96))
+
+
+### Bug Fixes
+
+* **cli:** exit 2 when push wrote with a warning, 1 only on failure ([#184](https://github.com/tstapler/docspan/issues/184)) ([#197](https://github.com/tstapler/docspan/issues/197)) ([b6df69d](https://github.com/tstapler/docspan/commit/b6df69d596ae6a8f7c54f9e165026fe016bab7bf))
+* **config:** reject shared remote_id when a mapping lacks tab_id ([#192](https://github.com/tstapler/docspan/issues/192)) ([#195](https://github.com/tstapler/docspan/issues/195)) ([84a55c5](https://github.com/tstapler/docspan/commit/84a55c584f19f7335c57e67e620d7e2a4cf481bb))
+* **google-docs:** report link changes on restyled paragraphs in push --dry-run ([#157](https://github.com/tstapler/docspan/issues/157)) ([#202](https://github.com/tstapler/docspan/issues/202)) ([2a06070](https://github.com/tstapler/docspan/commit/2a06070a703eadb83c5a23d7da63cc76e62ea9e6))
+* **google-docs:** report table-cell link changes in push --dry-run ([#213](https://github.com/tstapler/docspan/issues/213)) ([e74c8eb](https://github.com/tstapler/docspan/commit/e74c8eb785064d09f54ac11279dfbf6321a0a3a3))
+* **google-docs:** warn on structural pull when an image has no source ([#155](https://github.com/tstapler/docspan/issues/155)) ([#201](https://github.com/tstapler/docspan/issues/201)) ([4e5292b](https://github.com/tstapler/docspan/commit/4e5292bd88a408b020511715d2d0c8172682f409))
+* lost-fence follow-ups (false positive, stale .orig, sectioned CLI tests) ([#212](https://github.com/tstapler/docspan/issues/212)) ([6f81e48](https://github.com/tstapler/docspan/commit/6f81e48fc2ffe18a145a4b87cb3dd85922c0ba56))
+* **pull:** don't false-conflict a sectioned mapping on a restyled, unchanged section ([#205](https://github.com/tstapler/docspan/issues/205)) ([#209](https://github.com/tstapler/docspan/issues/209)) ([b1b38d1](https://github.com/tstapler/docspan/commit/b1b38d10fc4a4baed63e58ff2cfbccc994dfa0c2))
+* **push:** don't block on a style upgrade with no anchored comment ([#183](https://github.com/tstapler/docspan/issues/183)) ([#200](https://github.com/tstapler/docspan/issues/200)) ([5560266](https://github.com/tstapler/docspan/commit/55602669989ec672ac16aa84c81cef102ee7dcce))
+* **push:** don't leave a blank or empty bullet when rewriting a table ([#190](https://github.com/tstapler/docspan/issues/190)) ([#203](https://github.com/tstapler/docspan/issues/203)) ([4917038](https://github.com/tstapler/docspan/commit/49170389b3cd9ee65584ec804b4f87386d0f7d85))
+* **push:** don't report unchanged mermaid images as changes ([#193](https://github.com/tstapler/docspan/issues/193)) ([#196](https://github.com/tstapler/docspan/issues/196)) ([89a7812](https://github.com/tstapler/docspan/commit/89a7812ba859b796a5229b801a1b4840713193a7))
+* **sync:** don't hide raw-HTML blank-line edits in the style gate ([#198](https://github.com/tstapler/docspan/issues/198)) ([4229912](https://github.com/tstapler/docspan/commit/4229912ba3e87b78a3db5d56a5e0c7109c1f07aa))
+* **sync:** don't report a restyled, unchanged remote as a merge ([#185](https://github.com/tstapler/docspan/issues/185)) ([#199](https://github.com/tstapler/docspan/issues/199)) ([8ef32e8](https://github.com/tstapler/docspan/commit/8ef32e89e5b7ff84077adda1d745908bab3dc3e8))
+* **sync:** keep local markdown style on fast-forward pull ([#194](https://github.com/tstapler/docspan/issues/194)) ([60b5786](https://github.com/tstapler/docspan/commit/60b5786693fbcd3c9abcdbe45fb9afca1ccdbe44))
+
 ## [0.9.0](https://github.com/tstapler/docspan/compare/docspan-v0.8.7...docspan-v0.9.0) (2026-11-02)
 
 
