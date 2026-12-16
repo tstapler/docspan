@@ -25,7 +25,7 @@ import hashlib
 import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Match, Optional
 
 import requests
@@ -57,6 +57,14 @@ class ImageRecoveryResult:
     markdown: str
     mermaid_restored: int
     base64_deflated: int
+    # Images written as `![]()`: no URL and no bytes, so no tier can ever restore them.
+    sourceless: int = 0
+    # Doc inlineObjectIds of the sourceless images (for naming them in warnings).
+    sourceless_ids: List[str] = field(default_factory=list)
+
+
+def _is_sourceless(node: DocsImageNode) -> bool:
+    return not node.src and not node.is_drawing
 
 
 def recover_pulled_images(
@@ -214,7 +222,15 @@ def recover_structural_mermaid_images(
                 len(matches),
                 len(image_nodes),
             )
-        return ImageRecoveryResult(markdown=markdown_content, mermaid_restored=0, base64_deflated=0)
+        return ImageRecoveryResult(
+            markdown=markdown_content,
+            mermaid_restored=0,
+            base64_deflated=0,
+            sourceless=sum(1 for node in image_nodes if _is_sourceless(node)),
+            sourceless_ids=[
+                node.object_id or "<unknown>" for node in image_nodes if _is_sourceless(node)
+            ],
+        )
 
     unique_urls = list({node.src for node in image_nodes if node.src})
     fetched_by_url: Dict[str, Optional[bytes]] = {}
@@ -225,6 +241,8 @@ def recover_structural_mermaid_images(
 
     mermaid_restored = 0
     unmatched = 0
+    sourceless = 0
+    sourceless_ids: List[str] = []
     pieces: List[str] = []
     cursor = 0
     for match, node in zip(matches, image_nodes):
@@ -248,6 +266,9 @@ def recover_structural_mermaid_images(
                 node.object_id or "<unknown>",
                 "" if png_bytes is not None else " (image bytes unavailable)",
             )
+            if _is_sourceless(node):
+                sourceless += 1
+                sourceless_ids.append(node.object_id or "<unknown>")
             pieces.append(f"![{alt}]({node.src})")
         cursor = match.end()
     pieces.append(markdown_content[cursor:])
@@ -263,4 +284,6 @@ def recover_structural_mermaid_images(
         markdown="".join(pieces),
         mermaid_restored=mermaid_restored,
         base64_deflated=0,
+        sourceless=sourceless,
+        sourceless_ids=sourceless_ids,
     )

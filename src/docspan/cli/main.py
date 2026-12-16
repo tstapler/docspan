@@ -36,6 +36,7 @@ from docspan.config import (
 )
 from docspan.core import (
     MappingState,
+    PullOutcome,
     PullPreview,
     SyncState,
     get_base_content,
@@ -862,12 +863,14 @@ def _sync_pull_step(
     state_dir: str,
     state_path: str,
     mappings: Optional[list] = None,
-) -> Literal["ok", "error", "needs-resolve"]:
+) -> Literal["ok", "error", "needs-resolve", "warning"]:
     """`sync`'s pull half: run a real pull and render it, like `pull` does.
 
     Returns "needs-resolve" when the merge left conflicts a push must not
-    run over, "error" on a pull failure, "ok" otherwise (including
-    no-remote-doc-yet, which is just skipped).
+    run over, "warning" when the pull replaced local content (a mermaid
+    fence) -- the caller still pushes but exits non-zero -- "error" on a
+    pull failure, "ok" otherwise (including no-remote-doc-yet, which is
+    just skipped).
     """
     if mapping.remote_id is None:
         console.print(f"[dim]Skipping {mapping.local} (no remote doc yet)[/dim]")
@@ -888,9 +891,10 @@ def _sync_pull_step(
                 f"   [yellow]Merge conflicts ({outcome.conflict_count}) written to "
                 f"{mapping.local}. Resolve with: docspan conflicts resolve {mapping.local}[/yellow]"
             )
+            _pull_warning_status(outcome)
             return "needs-resolve"
         console.print("   [green]Merged cleanly.[/green]")
-        return "ok"
+        return _pull_warning_status(outcome)
     if outcome.action == "error":
         err_console.print(
             f"✗  {mapping.remote_id} → {mapping.local}: "
@@ -898,8 +902,22 @@ def _sync_pull_step(
         )
         return "error"
 
+    if outcome.result and outcome.result.status == "warning":
+        icon, style = _status_display("warning")
+        console.print(f"[{style}]{icon}[/{style}]  {mapping.remote_id} → {mapping.local}")
+        return _pull_warning_status(outcome)
     console.print(f"[green]✓[/green]  {mapping.remote_id} → {mapping.local} ({outcome.action})")
     return "ok"
+
+
+def _pull_warning_status(outcome: PullOutcome) -> Literal["ok", "warning"]:
+    """Print a pull warning's message; "warning" when the pull lost local content."""
+    result = outcome.result
+    if not (result and result.status == "warning"):
+        return "ok"
+    if result.message:
+        console.print(f"   [dim]{escape(result.message)}[/dim]")
+    return "warning" if result.lost_local_content else "ok"
 
 
 @app.command()
@@ -959,6 +977,8 @@ def sync(
             if pull_status == "needs-resolve":
                 had_error = True
                 continue
+            if pull_status == "warning":
+                had_error = True
 
         if mapping.direction == "pull":
             continue
@@ -1813,11 +1833,14 @@ def _resolve_remote(
     pull_strategy: Literal["auto", "structural"] = "auto",
 ) -> None:
     result = backend.pull(entry.doc_id, file, tab_id=tab_id, pull_strategy=pull_strategy)
-    if result.status != "ok":
+    if result.status not in ("ok", "warning"):
         err_console.print(f"Could not re-fetch remote: {result.message}")
         raise typer.Exit(1)
+    if result.status == "warning" and result.message:
+        console.print(f"[yellow]{escape(result.message)}[/yellow]")
     orig_path = file + ORIG_SUFFIX
-    if os.path.exists(orig_path):
+    # A lost-fence backup may be this very .orig: keep it.
+    if os.path.exists(orig_path) and not result.lost_local_content:
         os.unlink(orig_path)
     with open(file, encoding="utf-8") as fh:
         new_content = fh.read()

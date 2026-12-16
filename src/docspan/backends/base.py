@@ -4,7 +4,7 @@ import inspect
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import List, Literal, Optional
+from typing import Dict, List, Literal, Optional
 
 
 class SyncDirection(str, Enum):
@@ -41,6 +41,13 @@ class PullResult:
     doc_id: str
     local_path: str
     message: Optional[str] = None
+    # The pull replaced local content (a mermaid fence) with something lossy;
+    # `sync` exits non-zero for the run but still records state and pushes.
+    lost_local_content: bool = False
+    # Doc image ids pulled as `![]()`; lets a merge-path caller judge the loss.
+    sourceless_image_ids: List[str] = field(default_factory=list)
+    # Sectioned pulls: section filename -> sourceless image ids, judged after the merge.
+    sourceless_by_section: Dict[str, List[str]] = field(default_factory=dict)
 
 
 @dataclass

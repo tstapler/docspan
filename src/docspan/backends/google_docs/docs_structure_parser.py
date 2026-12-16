@@ -471,6 +471,8 @@ class DocsImageNode:
     start_index: int = 0
     end_index: int = 0
     object_id: Optional[str] = None
+    # Drawings/charts have no contentUri by design; not a lost-image case.
+    is_drawing: bool = False
     width_pt: Optional[float] = None
     height_pt: Optional[float] = None
     mermaid_source: Optional[str] = None
@@ -627,6 +629,7 @@ class DocsStructureParser:
             start_index=element.get("startIndex", 0),
             end_index=element.get("endIndex", 0),
             object_id=object_id,
+            is_drawing="embeddedDrawingProperties" in embedded,
             width_pt=width_pt,
             height_pt=height_pt,
         )

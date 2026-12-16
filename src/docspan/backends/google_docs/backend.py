@@ -9,7 +9,7 @@ import pathlib
 import re
 import shutil
 import tempfile
-from typing import TYPE_CHECKING, Any, List, Literal, Optional, Sequence, Tuple, Union
+from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Sequence, Tuple, Union
 
 from googleapiclient.errors import HttpError
 
@@ -93,6 +93,12 @@ from docspan.backends.google_docs.tabs import (
     resolve_document_tab,
 )
 from docspan.core.atomic_dir import atomic_replace_dir
+from docspan.core.fence_loss import (
+    backup_pre_pull,
+    describe_lost_fence,
+    fence_replaced_by_empty_image,
+    read_exact,
+)
 from docspan.core.paths import COMMENTS_SUFFIX, find_data_uris
 
 if TYPE_CHECKING:
@@ -1503,6 +1509,8 @@ class GoogleDocsBackend(Backend):
                 # so mermaid-fence recovery needs its own fetch-then-hash path.
                 # See recover_structural_mermaid_images's docstring.
                 image_nodes = [n for n in nodes if isinstance(n, DocsImageNode)]
+                sourceless_note: Optional[str] = None
+                sourceless_ids: List[str] = []
                 if image_nodes:
                     image_recovery = recover_structural_mermaid_images(
                         markdown_content,
@@ -1514,6 +1522,17 @@ class GoogleDocsBackend(Backend):
                         appendix_entries=appendix_entries or None,
                     )
                     markdown_content = image_recovery.markdown
+                    sourceless_ids = image_recovery.sourceless_ids
+                    # With sidecar_path the pull targets a temp file (merge or
+                    # preview); the caller judges the loss and writes nothing here.
+                    if sourceless_ids and sidecar_path is None:
+                        pre_content = read_exact(local_path)
+                        if fence_replaced_by_empty_image(pre_content, markdown_content):
+                            sourceless_note = describe_lost_fence(
+                                sourceless_ids,
+                                local_path,
+                                backup_pre_pull(local_path, pre_content),
+                            )
 
                 # NOT calling _recover_checkbox_state here, deliberately.
                 # Investigated and reverted: even gated to single-tab docs
@@ -1560,6 +1579,7 @@ class GoogleDocsBackend(Backend):
                         f"⚠ {residue_note}" if residue_note else None,
                         self._render_unreadable_links(parser.unreadable_links),
                         data_uri_note,
+                        sourceless_note,
                         *(f"⚠ {w}" for w in reverse_warnings),
                     )
                     if message
@@ -1570,8 +1590,15 @@ class GoogleDocsBackend(Backend):
                         doc_id=doc_id,
                         local_path=local_path,
                         message="\n".join(messages),
+                        lost_local_content=sourceless_note is not None,
+                        sourceless_image_ids=sourceless_ids,
                     )
-                return PullResult(status="ok", doc_id=doc_id, local_path=local_path)
+                return PullResult(
+                    status="ok",
+                    doc_id=doc_id,
+                    local_path=local_path,
+                    sourceless_image_ids=sourceless_ids,
+                )
 
             doc = self._client.get_document(doc_id)
             resolved_doc, _resolved_tab_id, warning = resolve_document_tab(doc, None)
@@ -1753,6 +1780,7 @@ class GoogleDocsBackend(Backend):
                 tempfile.mkdtemp(dir=str(tmp_parent), prefix=f".{target_dir.name}.", suffix=".tmp")
             )
             section_data_uris: List[str] = []
+            sourceless_by_section: Dict[str, List[str]] = {}
             reverse_warnings: List[str] = []
             reverse_cache: dict = {}
             try:
@@ -1765,12 +1793,15 @@ class GoogleDocsBackend(Backend):
                         n for n in section.nodes if isinstance(n, DocsImageNode)
                     ]
                     if section_image_nodes:
-                        content = recover_structural_mermaid_images(
+                        section_recovery = recover_structural_mermaid_images(
                             content,
                             section_image_nodes,
                             markdown_path=str(sidecar_dir / filename),
                             appendix_entries=appendix_entries or None,
-                        ).markdown
+                        )
+                        content = section_recovery.markdown
+                        if section_recovery.sourceless_ids:
+                            sourceless_by_section[filename] = section_recovery.sourceless_ids
                     link_reverser = self._pull_link_reverser(
                         kwargs, str(sidecar_dir / filename), cache=reverse_cache
                     )
@@ -1825,9 +1856,18 @@ class GoogleDocsBackend(Backend):
             ]
             if messages:
                 return PullResult(
-                    status="warning", doc_id=doc_id, local_path=local_dir, message="\n".join(messages)
+                    status="warning",
+                    doc_id=doc_id,
+                    local_path=local_dir,
+                    message="\n".join(messages),
+                    sourceless_by_section=sourceless_by_section,
                 )
-            return PullResult(status="ok", doc_id=doc_id, local_path=local_dir)
+            return PullResult(
+                status="ok",
+                doc_id=doc_id,
+                local_path=local_dir,
+                sourceless_by_section=sourceless_by_section,
+            )
         except TabNotFoundError as exc:
             return PullResult(status="error", doc_id=doc_id, local_path=local_dir, message=str(exc))
         except SectionSplitError as exc:

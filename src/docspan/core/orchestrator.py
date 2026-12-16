@@ -26,6 +26,11 @@ from docspan.backends.google_docs.manifest import (
     SectionManifestEntry,
 )
 from docspan.core.atomic_dir import atomic_replace_dir
+from docspan.core.fence_loss import (
+    backup_pre_pull,
+    describe_lost_fence,
+    fence_replaced_by_empty_image,
+)
 from docspan.core.merge import three_way_merge
 from docspan.core.paths import BASE_FILE_SUFFIX, BASE_STORE_DIR, ORIG_SUFFIX, STATE_FILENAME
 from docspan.core.state import MappingState, SyncState, sha256_of_content
@@ -981,6 +986,24 @@ def _merge_pull(
     with open(mapping.local, "w", encoding="utf-8") as fh:
         fh.write(merge_result.merged)
 
+    # Judged here, on what was actually written: the backend only saw a temp file.
+    if (
+        tmp_result.sourceless_image_ids
+        and not merge_result.has_conflicts
+        and fence_replaced_by_empty_image(local_content, merge_result.merged)
+    ):
+        note = describe_lost_fence(
+            tmp_result.sourceless_image_ids,
+            mapping.local,
+            backup_pre_pull(mapping.local, local_content),
+        )
+        tmp_result = replace(
+            tmp_result,
+            status="warning",
+            message="\n".join(m for m in (tmp_result.message, note) if m),
+            lost_local_content=True,
+        )
+
     _record_state(
         state, state_path, state_dir, mapping.local, mapping,
         merge_result.merged, remote_version,
@@ -1004,6 +1027,8 @@ def _merge_section_files(
     state_path: str,
     mapping: "Mapping",
     remote_version: str,
+    sourceless_by_section: Optional[dict[str, list[str]]] = None,
+    lost_fence_notes: Optional[list[str]] = None,
 ) -> tuple[bool, bool, int, int, int]:
     """Per-section first-sync/fast-forward/local-only/three-way-merge loop.
 
@@ -1020,6 +1045,18 @@ def _merge_section_files(
     conflict_total = 0
     written_files = 0
     first_sync_files = 0
+
+    def note_lost_fence(filename: str, pre_pull: str, written: str) -> None:
+        """Judge on what was written to the section; back up the pre-pull content."""
+        ids = (sourceless_by_section or {}).get(filename)
+        if lost_fence_notes is None or not ids or not fence_replaced_by_empty_image(pre_pull, written):
+            return
+        real = os.path.join(canonical_dir, filename)
+        staged = os.path.join(staging_dir, filename)
+        backup = backup_pre_pull(staged, pre_pull)
+        if backup:
+            backup = os.path.join(canonical_dir, os.path.relpath(backup, staging_dir))
+        lost_fence_notes.append(describe_lost_fence(ids, real, backup))
 
     for filename in _section_files(tmp_dir):
         theirs_path = os.path.join(tmp_dir, filename)
@@ -1041,6 +1078,9 @@ def _merge_section_files(
         entry = state.get(local_section_path)
 
         if entry is None:
+            if os.path.exists(staged_section_path):
+                with open(staged_section_path, encoding="utf-8", newline="") as fh:
+                    note_lost_fence(filename, fh.read(), theirs_content)
             with open(staged_section_path, "w", encoding="utf-8") as fh:
                 fh.write(theirs_content)
             _record_state(
@@ -1070,6 +1110,7 @@ def _merge_section_files(
             # a docspan pull/push cycle, so back up unconditionally before overwriting.
             if local_exists:
                 _write_orig_backup(staged_section_path + ORIG_SUFFIX, local_content)
+                note_lost_fence(filename, local_content, theirs_content)
             with open(staged_section_path, "w", encoding="utf-8") as fh:
                 fh.write(theirs_content)
             _record_state(
@@ -1101,6 +1142,8 @@ def _merge_section_files(
         if merge_result.has_conflicts:
             any_conflicts = True
             conflict_total += merge_result.conflict_count
+        else:
+            note_lost_fence(filename, local_content, merge_result.merged)
 
     return any_merge, any_conflicts, conflict_total, written_files, first_sync_files
 
@@ -1251,12 +1294,21 @@ def _orchestrate_pull_sectioned(
                     fresh_manifest_path, os.path.join(staging_dir, MANIFEST_FILENAME)
                 )
 
+            lost_fence_notes: list[str] = []
             any_merge, any_conflicts, conflict_total, written_files, first_sync_files = (
                 _merge_section_files(
                     tmp_dir, canonical_dir, staging_dir, state, state_dir, state_path,
                     mapping, remote_version,
+                    pull_result.sourceless_by_section, lost_fence_notes,
                 )
             )
+            if lost_fence_notes:
+                pull_result = replace(
+                    pull_result,
+                    status="warning",
+                    message="\n".join(m for m in (pull_result.message, *lost_fence_notes) if m),
+                    lost_local_content=True,
+                )
 
             orphan_any_conflicts, orphan_conflict_total, orphan_written_files = (
                 _convert_orphans_to_conflicts(
